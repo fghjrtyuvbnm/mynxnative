@@ -1,15 +1,15 @@
-name: Build Unicorn Overlord with controller editor
+name: Update legacy iOS virtual controls
 on:
   workflow_dispatch:
     inputs:
       game:
         type: choice
         required: true
-        options: [unicorn]
+        options: [resonance]
 permissions:
   contents: read
 concurrency:
-  group: unicorn-pad-editor-${{ inputs.game }}
+  group: legacy-pad-editor-${{ inputs.game }}
   cancel-in-progress: false
 jobs:
   build:
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: seedds/nxnative
-          ref: 5fc927d5ed2d4ba0c950a69bf27578ddd5714945
+          ref: ${{ inputs.game == 'resonance' && 'cdc6cef6b0250fcb54a061e4c55d56382b5d18ad' }}
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -32,23 +32,30 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             editor/
-            original/
-            metadata/
+            games/${{ inputs.game }}/
+            runtime/${{ inputs.game }}/
+            legacy-parts/
             scripts/ipa_crypto.py
           sparse-checkout-cone-mode: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.14'
-      - name: Install the editor and run focused tests
+      - name: Restore editor sources and verify proportional scaling
         run: |
           set -euo pipefail
-          cp -R build-config/editor/overlay/. .
-          target=dm/ios/Sources
-          python build-config/editor/test_editor.py "$target"
-          xcrun clang -std=c11 -Wall -Wextra -Werror -I "$target" build-config/editor/test_geometry.c -o "$RUNNER_TEMP/pad-test"
-          "$RUNNER_TEMP/pad-test"
-          xcrun swiftc "$target/GameDataCore.swift" "$target/ShaderCache.swift" build-config/editor/ShaderCacheTests.swift -o "$RUNNER_TEMP/data-tests"
-          "$RUNNER_TEMP/data-tests"
+          cd build-config
+          if [[ -d legacy-parts ]]; then
+            while IFS= read -r dir; do
+              dest="${dir#legacy-parts/}"
+              mkdir -p "$(dirname "$dest")"
+              cat "$dir"/part-* > "$dest"
+            done < <(find legacy-parts -type f -name part-00000 | sed 's|/part-00000$||')
+          fi
+          for dir in editor/legacy-overlay/sources/*; do
+            xcrun clang -std=c11 -Wall -Wextra -Werror -I "$dir" editor/test_geometry.c -o "$RUNNER_TEMP/pad-test"
+            "$RUNNER_TEMP/pad-test"
+            grep -q 'editResizeAll:factor' "$dir/PadEditorMethods.inc"
+          done
       - name: Restore inputs and build the unsigned IPA
         env:
           BUILD_CIPHER_KEY: ${{ secrets.BUILD_CIPHER_KEY }}
@@ -56,16 +63,16 @@ jobs:
           set -euo pipefail
           brew install xcodegen
           if ! xcrun -sdk iphoneos metal --version; then xcodebuild -downloadComponent MetalToolchain; fi
-          python -m pip install lz4 fonttools cryptography
+          python -m pip install lz4 fonttools cryptography requests capstone
           for slot in original metadata; do
-            find "build-config/$slot" -type f -name 'part-*' | LC_ALL=C sort | while read -r part; do cat "$part"; done > "$RUNNER_TEMP/$slot.enc"
+            find "build-config/games/$BUILD_GAME/$slot" -type f \( -name 'part-*' -o -name '*.part*' \) | LC_ALL=C sort | while read -r part; do cat "$part"; done > "$RUNNER_TEMP/$slot.enc"
             python build-config/scripts/ipa_crypto.py decrypt "$RUNNER_TEMP/$slot.enc" "$RUNNER_TEMP/$slot.tar.xz"
           done
-          python -u build-config/editor/relink.py "$GITHUB_WORKSPACE" "$RUNNER_TEMP/original.tar.xz" "$RUNNER_TEMP/metadata.tar.xz" "$RUNNER_TEMP/game" "$RUNNER_TEMP/launcher.ipa"
-          python build-config/scripts/ipa_crypto.py encrypt "$RUNNER_TEMP/launcher.ipa" "$RUNNER_TEMP/launcher.enc"
+          python -u build-config/editor/legacy-overlay/relink.py "$GITHUB_WORKSPACE" "$RUNNER_TEMP/original.tar.xz" "$RUNNER_TEMP/metadata.tar.xz" "$RUNNER_TEMP/game" "$RUNNER_TEMP/launcher.bin"
+          python build-config/scripts/ipa_crypto.py encrypt "$RUNNER_TEMP/launcher.bin" "$RUNNER_TEMP/launcher.enc"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: unicorn-editor-encrypted
+          name: pad-editor-${{ inputs.game }}-encrypted
           path: ${{ runner.temp }}/launcher.enc
           if-no-files-found: error
           compression-level: 0
