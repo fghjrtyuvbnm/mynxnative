@@ -1,0 +1,252 @@
+);
+    for (int i = 0; i < 5; i++) v[i] = CGPointMake(c.x + v[i].x * cs - v[i].y * sn, c.y + v[i].x * sn + v[i].y * cs);
+    CGMutablePathRef p = CGPathCreateMutable();
+    CGPathMoveToPoint(p, NULL, (v[4].x + v[0].x) / 2, (v[4].y + v[0].y) / 2);
+    for (int i = 0; i < 5; i++) CGPathAddArcToPoint(p, NULL, v[i].x, v[i].y, v[(i + 1) % 5].x, v[(i + 1) % 5].y, round);
+    CGPathCloseSubpath(p); return p;
+}
+static void setPath(CAShapeLayer *l, CGPathRef p) { l.path = p; l.shadowPath = p; CGPathRelease(p); }
+static void placeLabel(CATextLayer *t, CGPoint c, CGFloat fs) {
+    CTFontRef f = CTFontCreateUIFontForLanguage(kCTFontUIFontEmphasizedSystem, fs, NULL);
+    t.font = f; t.fontSize = fs;
+    CGFloat h = CTFontGetAscent(f) + CTFontGetDescent(f) + CTFontGetLeading(f), w = fs * 3;
+    t.frame = CGRectMake(c.x - w / 2, c.y - h / 2, w, h);
+    CFRelease(f);
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    UIWindowScene *ws = self.window.windowScene; if (!_preview && ws) atomic_store(&g_iface_orient, (int)ws.effectiveGeometry.interfaceOrientation);
+    CGFloat u = self.u;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    _controls.frame = self.layer.bounds;
+    for (int b = B_A; b <= B_Y; b++) { CGPoint c = [self facePos:b]; setPath(_key[b], circlePath(c, self.faceR * [self controlScale:b])); placeLabel(_label[b], c, 20 * u * [self controlScale:b]); }
+    for (int i = 0; i < (int)(sizeof k_btns / sizeof *k_btns); i++) { int b = k_btns[i];
+        if (isDrop(b)) {
+            BOOL right = b == B_ZR || b == B_R; CGPoint c = [self dropCenter:b];
+            CGFloat scale = [self controlScale:b], r = [self dropR:b] * scale;
+            setPath(_key[b], _tabletPad ? circlePath(c, r) : dropPath(c, r, right ? -M_PI_4 : -3 * M_PI_4, 4 * u * scale));
+            placeLabel(_label[b], c, 16 * u * scale);
+        } else if (isClick(b)) {
+            CGPoint c = [self clickCenter:b]; setPath(_key[b], circlePath(c, self.clickR * [self controlScale:b])); placeLabel(_label[b], c, 13 * u * [self controlScale:b]);
+        } else {
+            CGRect rc = [self pillRect:b];
+            setPath(_key[b], CGPathCreateWithRoundedRect(rc, rc.size.height / 2, rc.size.height / 2, NULL)); placeLabel(_label[b], CGPointMake(CGRectGetMidX(rc), CGRectGetMidY(rc)), 18 * u * [self controlScale:b]);
+        }
+    }
+    for (int i = 0; i < DM_TABLET_DIRECTIONS; i++) {
+        int b = k_tabletDirections[i];
+        CGPoint c = self.dpadCenter;
+        if (_tabletPad) {
+            DmTabletPoint offset = dm_tablet_dpad_offset(i);
+            c = CGPointMake(c.x + offset.x * u, c.y + offset.y * u);
+            setPath(_key[b], circlePath(c, self.faceR));
+            placeLabel(_label[b], c, 20 * u);
+        } else {
+            setPath(_key[b], armPath(c, self.dpadR, K_ARM_W * u * [self controlScale:E_DPAD], K_ARM_IN * u * [self controlScale:E_DPAD], i * M_PI_2, 6 * u * [self controlScale:E_DPAD]));
+        }
+    }
+    CGPoint sc = self.swapCenter;
+    CGFloat menuWidth = _hasActionPad ? 94 : MAX(2 * K_SWAP_R * u, 30);
+    _menu.frame = CGRectMake(sc.x - menuWidth / 2, sc.y - 16, menuWidth, 32);
+    _menu.layer.cornerRadius = 16;
+    if (!_hasActionPad) [_menu setImage:[UIImage systemImageNamed:@"gearshape"] forState:UIControlStateNormal];
+    if (_actionPad) {
+        CGFloat scale = self.actionScale, r = DM_ACTION_RADIUS * scale;
+        for (int i = 0; i < DM_ACTION_COUNT; i++) {
+            DmActionButton b = dm_action_buttons[i];
+            CGPoint c = [self actionPoint:b.right x:b.x y:b.y];
+            setPath(_actionKey[i], circlePath(c, r));
+            if ([_actionIcon[i] isKindOfClass:CATextLayer.class]) placeLabel((CATextLayer *)_actionIcon[i], c, 18 * scale);
+            else _actionIcon[i].frame = CGRectMake(c.x - r * 0.84, c.y - r * 0.84, r * 1.68, r * 1.68);
+            if (i < 3) placeLabel(_actionCycle[i], CGPointMake(c.x - r * 0.57, c.y - r * 0.51), 12 * scale);
+            CGPoint tag = CGPointMake(c.x + r * 0.68, c.y - r * 0.72);
+            CGRect pill = CGRectMake(tag.x - 10 * scale, tag.y - 5.5 * scale, 20 * scale, 11 * scale);
+            setPath(_actionBadge[i], CGPathCreateWithRoundedRect(pill, 5.5 * scale, 5.5 * scale, NULL));
+            placeLabel(_actionLabel[i], tag, 9 * scale);
+        }
+    }
+    if (!_tabletPad) {
+        _ring.bounds = CGRectZero; _ring.position = CGPointZero;
+        setPath(_ring, circlePath([self stickCentre:0], [self stickR:0]));
+    }
+    CGFloat k = _actionPad ? DM_ACTION_KNOB_R * self.actionScale : (_tabletPad ? DM_TABLET_KNOB_R : K_KNOB_R) * u * [self controlScale:E_LEFT];
+    _knob.bounds = CGRectMake(0, 0, 2 * k, 2 * k);
+    setPath(_knob, circlePath(CGPointMake(k, k), k));
+    if (_tabletPad) {
+        CGFloat r = [self stickR:0];
+        _ring.bounds = _rightRing.bounds = CGRectMake(0, 0, 2 * r, 2 * r);
+        setPath(_ring, circlePath(CGPointMake(r, r), r));
+        setPath(_rightRing, circlePath(CGPointMake(r, r), r));
+        _rightKnob.bounds = _knob.bounds;
+        setPath(_rightKnob, circlePath(CGPointMake(k, k), k));
+    }
+    BOOL rightStick = [self showsRightStick];
+    _rightRing.hidden = _rightKnob.hidden = !rightStick;
+    if (rightStick && !_tabletPad) {
+        CGFloat r = [self stickR:1], knob = r * 0.42;
+        _rightRing.bounds = CGRectMake(0, 0, 2*r, 2*r);
+        _rightKnob.bounds = CGRectMake(0, 0, 2*knob, 2*knob);
+        setPath(_rightRing, circlePath(CGPointMake(r,r),r));
+        setPath(_rightKnob, circlePath(CGPointMake(knob,knob),knob));
+    }
+    [self layoutEditGuide];
+    CAShapeLayer *in = (CAShapeLayer *)_knob.sublayers.firstObject; CGPathRef ip = circlePath(CGPointMake(k, k), k * 0.62);
+    in.frame = _knob.bounds; in.path = ip; CGPathRelease(ip);
+    [CATransaction commit];
+    [self refresh];
+}
+- (void)safeAreaInsetsDidChange { [super safeAreaInsetsDidChange]; [self setNeedsLayout]; }
+- (void)refresh {   // pressed state → fill, sticks → knob position
+    uint64_t all = _faceBits | _dpadBits | _btnBits;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    for (int b = 0; b < B_N; b++) { BOOL on = (all >> b) & 1;
+        _key[b].fillColor = (on ? k_on : k_idle).CGColor; _label[b].foregroundColor = (on ? k_textOn : k_text).CGColor; }
+    if (_actionPad) for (int i = 0; i < DM_ACTION_COUNT; i++) {
+        BOOL on = (_actionHeld >> i) & 1;
+        if (i <= DM_ACTION_RUNE_MENU) on = (_actionInput.menu >> dm_action_buttons[i].button) & 1;
+        else if (i == DM_ACTION_LOCK) on = _actionInput.lock;
+        UIColor *tint = i == DM_ACTION_LOCK ? UIColor.systemOrangeColor : UIColor.systemTealColor;
+        _actionKey[i].strokeColor = [tint colorWithAlphaComponent:on ? 1 : 0.75].CGColor;
+        _actionKey[i].fillColor = on ? [tint colorWithAlphaComponent:0.50].CGColor : k_idle.CGColor;
+    }
+    CGPoint h = [self stickCentre:0], o = [self knobOffset:0];
+    _knob.position = CGPointMake(h.x + o.x, h.y + o.y); _knob.fillColor = (_stick[0] ? k_on : k_idle).CGColor;
+    if ([self showsRightStick]) {
+        CGPoint home = [self stickCentre:1], offset = [self knobOffset:1];
+        if (_tabletPad) _ring.position = h;
+        _rightRing.position = home;
+        _rightKnob.position = CGPointMake(home.x + offset.x, home.y + offset.y);
+        _rightKnob.fillColor = (_stick[1] ? k_on : k_idle).CGColor;
+    }
+    [CATransaction commit];
+}
+
+// ---- Physical controllers ----
+// Each supported controller is a player of its own, as on the Mac (front_mac.m): it holds a slot (pad_slots.h: player 1 first, a reconnected controller
+// gets its player back) and goes to dm_pad_set_player, and hle_hid.c reports player n on its own npad while the slot is held (dm_pad_players). Player 1's controller is ORed
+// with the touch gamepad; a one-player game that supports only No1 / Handheld still sees every controller as player 1 (hle_hid.c). Each player has its controller's rumble and
+// gyro; the phone's gyro is player 1's. With DM_PAD_MERGE=1 every controller is player 1, as before (the last one moved wins). With DM_PAD_PRESS_TO_JOIN=1 a controller is
+// no player until one of its buttons is pressed, then it is the lowest player free (pad_slot_take_lowest), as on the Mac: the players choose their order
+static pad_slots g_slots;
+static GCController *g_held[DM_PLAYERS];   // the controller of each slot, kept alive while it holds it (the slot table keys on its pointer)
+static int g_merge, g_press_to_join;
+static int32_t axis(float v) { return (int32_t)(fmaxf(-1.f, fminf(1.f, v)) * 32767); }
+static const char *pad_name(GCController *c);
+static void pad_lights(GCController *c, int p);
+static void npad_name(int p, char *out, size_t cap);
+static int cp_poll(void);
+static int s2pad_player(s2_pad *d);
+static void s2pad_read(s2_pad *d);
+static int g_merge_s2_rumble;   // DM_PAD_MERGE: player 1's rumble goes to the Switch 2 pads (merge_rumble_to_s2)
+static void merge_rumble_to_s2(int on);
+static void pad_report(GCController *c, uint64_t m, float lx, float ly, float rx, float ry) {
+    int p = g_merge ? 0 : pad_slot_of(&g_slots, (__bridge const void *)c); if (p < 0 && !g_press_to_join) return;
+    if (p < 0) {   // DM_PAD_PRESS_TO_JOIN=1: it joins at its first button, a press the game also gets
+        char nb[16];
+        if (!m) return;
+        if ((p = pad_slot_take_lowest(&g_slots, (__bridge const void *)c, pad_name(c))) < 0) { LOG("controller '%s': a button pressed, but all %d players are taken", pad_name(c), DM_PLAYERS); return; }
+        g_held[p] = c; pad_lights(c, p); dm_motion_attach(c, p); dm_pad_players(pad_slot_mask(&g_slots));
+        npad_name(p, nb, sizeof nb); LOG("controller '%s': a button pressed: player %d (npad %s)", pad_name(c), p + 1, nb);
+    }
+    if (cp_poll()) return;   // the controller applet's prompt has the controllers (front_ctrl_support)
+    if (g_merge_s2_rumble && m) merge_rumble_to_s2(0);   // DM_PAD_MERGE: a button on this controller takes player 1's rumble back from a Switch 2 pad
+    dm_haptics_apple_controller(p, c);
+    dm_pad_set_player(p, m, axis(lx), axis(ly), axis(rx), axis(ry));
+}
+// iOS presents a lone Joy-Con sideways through live input, with no extended gamepad (#2971).
+// Its direction pad is the stick and the face buttons go by position, as in SDL's Apple mapping.
+static GCControllerLiveInput *pad_live_input(GCController *c) {
+    NSString *category = c.productCategory;
+    if ([category isEqualToString:@"Nintendo Switch Joy-Con (L)"] || [category isEqualToString:@"Nintendo Switch Joy-Con (R)"]) return c.input;
+    return nil;
+}
+static id<GCDirectionPadElement> pad_live_stick(GCControllerLiveInput *input) {
+    return input.dpads[GCInputLeftThumbstick] ?: input.dpads[GCInputDirectionPad];
+}
+static BOOL pad_usable(GCController *c) {
+    if (c.extendedGamepad) return YES;
+    GCControllerLiveInput *input = pad_live_input(c);
+    return pad_live_stick(input) || input.buttons[GCInputButtonA] || input.buttons[GCInputButtonX];
+}
+static uint64_t pad_live_buttons(GCControllerLiveInput *input) {
+    uint64_t m = 0;
+    #define K(name, bit) if (input.buttons[name].pressedInput.pressed) m |= 1ull << bit
+    K(GCInputButtonX, B_A); K(GCInputButtonA, B_B); K(GCInputButtonY, B_X); K(GCInputButtonB, B_Y);
+    K(GCInputLeftShoulder, B_L); K(GCInputRightShoulder, B_R); K(GCInputLeftTrigger, B_ZL); K(GCInputRightTrigger, B_ZR);
+    K(GCInputButtonMenu, B_PLUS); K(GCInputButtonOptions, B_MINUS); K(GCInputLeftThumbstickButton, B_LS);
+    #undef K
+    return m;
+}
+static void read_pad(GCController *c) {
+    GCExtendedGamepad *g = c.extendedGamepad;
+    if (!g) {
+        GCControllerLiveInput *input = pad_live_input(c);
+        if (!input) return;
+        id<GCDirectionPadElement> stick = pad_live_stick(input);
+        pad_report(c, pad_live_buttons(input), stick.xAxis.value, stick.yAxis.value, 0, 0);
+        return;
+    }
+    _Static_assert(DM_BTN_A == 1u << B_A && DM_BTN_B == 1u << B_B && DM_BTN_X == 1u << B_X && DM_BTN_Y == 1u << B_Y, "face button bits");
+    uint64_t m = dm_pad_face(g);   // by position, a Nintendo pad by its labels
+    #define K(btn, bit) if (btn.isPressed) m |= 1ull << bit
+    K(g.leftShoulder, B_L); K(g.rightShoulder, B_R); K(g.leftTrigger, B_ZL); K(g.rightTrigger, B_ZR);
+    K(g.buttonMenu, B_PLUS); if (g.buttonOptions) K(g.buttonOptions, B_MINUS);
+    if (g.leftThumbstickButton) K(g.leftThumbstickButton, B_LS); if (g.rightThumbstickButton) K(g.rightThumbstickButton, B_RS);
+    K(g.dpad.left, B_LEFT); K(g.dpad.up, B_UP); K(g.dpad.right, B_RIGHT); K(g.dpad.down, B_DOWN);
+    #undef K
+    pad_report(c, m, g.leftThumbstick.xAxis.value, g.leftThumbstick.yAxis.value, g.rightThumbstick.xAxis.value, g.rightThumbstick.yAxis.value);
+}
+// Returns YES on first registration, so a controller waiting to join is logged once.
+static BOOL pad_listen(GCController *c) {
+    GCExtendedGamepad *g = c.extendedGamepad;
+    if (g) {
+        for (NSString *b in @[GCInputButtonHome, GCInputButtonShare]) c.physicalInputProfile.buttons[b].preferredSystemGestureState = GCSystemGestureStateDisabled;
+        if (g.valueChangedHandler) return NO;
+        g.valueChangedHandler = ^(GCExtendedGamepad *profile, GCControllerElement *el) {
+            (void)el;
+            if (profile.valueChangedHandler) read_pad(profile.controller);
+        };
+    } else {
+        // The system keeps Home and Capture for a lone Joy-Con, as before it had a game input route.
+        GCControllerLiveInput *input = c.input;
+        if (input.elementValueDidChangeHandler) return NO;
+        __weak GCController *weak = c;
+        input.elementValueDidChangeHandler = ^(id<GCDevicePhysicalInput> state, id<GCPhysicalInputElement> el) {
+            (void)el;
+            GCController *controller = weak;
+            if (controller && state.elementValueDidChangeHandler) read_pad(controller);
+        };
+    }
+    return YES;
+}
+static void pad_unlisten(GCController *c) {
+    if (c.extendedGamepad) c.extendedGamepad.valueChangedHandler = nil;
+    else pad_live_input(c).elementValueDidChangeHandler = nil;
+}
+static const char *pad_name(GCController *c) { return c.vendorName.UTF8String ?: "?"; }
+// Player lights of player p (pad_apple.h), and a log line when it has a player
+static void pad_lights(GCController *c, int p) {
+    if (dm_pad_lights(c, p)) LOG("controller '%s': player lights %d", pad_name(c), p + 1);
+    else if (p >= 0) LOG("controller '%s': player lights off (only players 1-4 have them)", pad_name(c));
+}
+static void npad_name(int p, char *out, size_t cap) { uint32_t id = dm_player_npad(p); if (id == 0x20) snprintf(out, cap, "handheld"); else snprintf(out, cap, "%u", id); }
+// Switch 2 controllers over Bluetooth LE (pad_switch2_apple.h, shared with the Mac front end): a pad is a player's controller as a GameController one is, in the same slots.
+// iOS cannot give the transport this device's Bluetooth address, so a controller is used without bonding: hold Sync on it after each start of the game
+static const dm_switch2_front g_s2front;
+static int g_s2_off;   // the app is in the background or resigning: no Switch 2 input reaches the game
+static void pads_start(void) {
+    const char *e = getenv("DM_PAD_MERGE"); g_merge = e && atoi(e);
+    e = getenv("DM_PAD_PRESS_TO_JOIN"); g_press_to_join = !g_merge && e && atoi(e);
+    LOG("front end: %s", g_merge ? "every controller is player 1 (DM_PAD_MERGE)" : "each controller is a player of its own, the touch gamepad plays with player 1");
+    if (g_press_to_join) LOG("front end: a controller becomes a player at its first button press, the lowest player free (DM_PAD_PRESS_TO_JOIN)");
+    if (dm_switch2_start(&g_s2front)) LOG("front end: Switch 2 controllers: hold Sync on one to use it (no bonding on iOS: again after each start)");
+}
+static BOOL merge_pads_left(GCController *gone) {
+    if (dm_switch2_pads()) return YES;
+    for (GCController *c in GCController.controllers) if (c != gone && pad_usable(c)) return YES;
+    return NO;
+}
+// Called at start and on every connect / disconnect (gone: the controller that was just removed, nil otherwise); returns whether a controller is in use
+static BOOL pads_merged(GCController *gone) {
+  

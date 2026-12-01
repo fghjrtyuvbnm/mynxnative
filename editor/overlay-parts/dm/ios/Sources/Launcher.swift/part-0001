@@ -1,0 +1,6 @@
+yle = .fullScreen
+    host = h
+    parent.present(h, animated: false)
+    fputs("launcher: \(file.settings.count) settings shown\n", stderr)
+    return true
+}

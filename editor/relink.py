@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tarfile
 import zipfile
+from urllib.error import HTTPError
+from urllib.request import urlopen
 
 APP = "Payload/DmIOS.app/"
 repo, original, metadata, work, output = [Path(v).resolve() for v in sys.argv[1:]]
@@ -17,26 +19,48 @@ with tarfile.open(original) as archive:
 with tarfile.open(metadata) as archive:
     archive.extractall(work / "link", filter="data")
 link = work / "link"
+config = json.loads((link/"config.json").read_bytes())
 old = plistlib.loads((link / "Info.plist").read_bytes())
 identity = old["DMExternalDataIdentity"]
 title = identity["title_id"]
 chain = identity["shader_chain"]
-assert title == "010054B01AD92000" and chain == "4dbd705d26e9"
-assert subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], text=True).strip() == "5fc927d5ed2d4ba0c950a69bf27578ddd5714945"
+assert title == config["title"] and chain == config["chain"]
+assert subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], text=True).strip() == config["source"]
 profile = repo / "dm/games" / title
-patch = work / "patched_v262144"
-assert "# BUILD_ID\t"+identity["main_build"] in (patch/"main.fixups.tsv").read_text()
-extract = work / "extract/v262144"
-if not (extract / "RomFS").is_dir():
-    extract = work / "extract/merged"
-assert (extract/"RomFS/Unicorn.CPK").is_file() and (extract/"icon.jpg").is_file()
+ref = {"01007EF00011E000":"5fc927d5ed2d4ba0c950a69bf27578ddd5714945", "01001F5010DFA000":"80f27491457d507be5bbe5a1be8da3a9fb2ddd19"}[title]
+for name in ("shader_map.tsv", "shader_pairs.tsv", "shader_facts.tsv", "pso_pairs.tsv",
+             "shader_map.tsv.conflicts.tsv", "bf_want.tsv", "geo_pairs.tsv", "mesh_pairs.tsv"):
+    url = f"https://raw.githubusercontent.com/seedds/nxnative/{ref}/dm/games/{title}/{name}"
+    try:
+        with urlopen(url, timeout=30) as response:
+            (profile/name).write_bytes(response.read())
+    except HTTPError as error:
+        if error.code != 404 or name == "shader_map.tsv":
+            raise
+if title == "01007EF00011E000":
+    config_file=profile/"game.tsv"
+    config_file.write_text("\n".join("fps_target\t30" if l.startswith("fps_target\t") else l for l in config_file.read_text().splitlines())+"\n")
+patch = work / ("patched_"+config["version"])
+fixups=patch/"main.fixups.tsv"
+notes=fixups.read_text()
+assert "# BUILD_ID\t"+identity["main_build"] in notes
+if title == "01007EF00011E000" and "# SCREEN_ASPECT\t" not in notes:
+    assert identity["main_build"] == "cd57b23fa4bbad65803d9788c01821ee"
+    assert "screen copy into a 16:9 picture" in fixups.with_name("main.cuts.tsv").read_text()
+    fixups.write_text(notes.rstrip()+"\n# SCREEN_ASPECT\t1\n")
+extract = next((p.parent for p in work.rglob("icon.jpg") if p.parent.is_relative_to(work/"extract")), work/"extract"/config["version"])
+marker = next(row.split("\t")[1] for row in (profile/"game.tsv").read_text().splitlines() if row.startswith("romfs_marker\t"))
+stub = extract/"RomFS"/marker
+assert stub.resolve().is_relative_to(extract.resolve())
+stub.parent.mkdir(parents=True,exist_ok=True)
+stub.touch(exist_ok=True)
 for name in ("c1_full.tsv","cb_extent.tsv"):
     shutil.copyfile(link/name,profile/name)
 stage = work / "ipa"
 derived = work / "derived"
 env = dict(os.environ, GAME=title, DM_GAME=title, DM_ROOT=str(work), W=str(stage), PATCHED=str(patch),
     ROMFS=str(extract/"RomFS"), MSL_IOS=str(link/"msl"), FONT_PY=sys.executable,
-    GFXAPI="nvn", DM_ENTITLEMENTS="", DM_PSO_GPUS="none", DM_COPY_ROMFS="NO", AOC="",
+    DM_PYTHON=sys.executable,GFXAPI="nvn", DM_ENTITLEMENTS="", DM_PSO_GPUS="none", DM_COPY_ROMFS="NO", AOC="",
     DM_APP_VERSION=old["CFBundleShortVersionString"], DM_BUNDLE_ID=old["CFBundleIdentifier"],
     DM_DISPLAY_NAME=old["CFBundleDisplayName"], DM_LANG=old["DMLanguage"], DM_ICON=str(extract/"icon.jpg"),
     DM_XCODE_DERIVED_DATA=str(derived))
@@ -49,8 +73,8 @@ project = stage/"xcode"
 plist = project/"Gen/Info.plist"
 info = plistlib.loads(plist.read_bytes())
 for k in ("DMExternalGameData","DMExternalRomFSMarker","DMExternalDataVersion","DMExternalDataIdentity",
-          "DMShaderCacheManifest","DMLocalDataManagement","UIFileSharingEnabled","LSSupportsOpeningDocumentsInPlace"):
-    info[k] = old[k]
+          "DMShaderCacheManifest","DMTabletPad","DMLocalDataManagement","UIFileSharingEnabled","LSSupportsOpeningDocumentsInPlace"):
+    if k in old: info[k] = old[k]
 plist.write_bytes(plistlib.dumps(info))
 shutil.copyfile(link/"launcher.json",project/"Gen/dm/launcher.json")
 schemes = list((project/"DmIOS.xcodeproj/xcshareddata/xcschemes").glob("*.xcscheme"))
