@@ -19,7 +19,7 @@ private func gameMenuItems() -> [UIMenuElement] {
         UIAction(title: names[l], state: dm_pad_layout() == l ? .on : .off) { _ in dm_pad_layout_set(Int32(l)) }
     }
     let layout = UIMenu(title: "Controller layout", options: .singleSelection, children: layouts)
-    let edit = UIAction(title: "Edit virtual controls", image: UIImage(systemName: "slider.horizontal.3")) { _ in
+    let edit = UIAction(title: "Edit virtual controls") { _ in
         DispatchQueue.main.async { dm_pad_edit_begin() }
     }
     let controllerRows: [UIMenuElement] = dm_pad_edit_available() ? [layout, edit] : [layout]   // a choice's value shows in its submenu: a subtitle would make each row two lines
