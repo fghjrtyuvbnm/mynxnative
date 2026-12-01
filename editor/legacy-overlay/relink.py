@@ -82,8 +82,12 @@ if cfg["runtime"]=="legacy":
     if key=="resonance":
         settings=repo/"dm/games/settings.tsv"
         rows=settings.read_text().splitlines()
-        target,=[line for line in rows if line.startswith("DM_PHONE_MOTION\t") and line.endswith("\tlevel=basic")]
-        settings.write_text("\n".join(line.removesuffix("\tlevel=basic") if line==target else line for line in rows)+"\n")
+        # The generated table is replaced by the installed launcher JSON below.
+        # The old parser cannot read the two new build-time setting definitions.
+        rows=[line for line in rows if line.split("	",1)[0] not in {"DM_PHONE_MOTION","DM_PAD_SWAP_FACE"}]
+        settings.write_text("
+".join(rows)+"
+")
     sys.path[:0]=[str(repo/d) for d in ("dm/games","dm/tools","scripts")]
     import game, profile_guess, build_ipa_from_nsp
     os.environ.update(env)
