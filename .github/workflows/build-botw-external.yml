@@ -1,15 +1,15 @@
-name: Build Unicorn Overlord with controller editor
+name: Add the iOS virtual controls editor
 on:
   workflow_dispatch:
     inputs:
       game:
         type: choice
         required: true
-        options: [unicorn]
+        options: [pentiment]
 permissions:
   contents: read
 concurrency:
-  group: unicorn-pad-editor-${{ inputs.game }}
+  group: pentiment-pad-editor-${{ inputs.game }}
   cancel-in-progress: false
 jobs:
   build:
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: seedds/nxnative
-          ref: 5fc927d5ed2d4ba0c950a69bf27578ddd5714945
+          ref: 80f27491457d507be5bbe5a1be8da3a9fb2ddd19
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -32,8 +32,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             editor/
-            original/
-            metadata/
+            games/${{ inputs.game }}/
             scripts/ipa_crypto.py
           sparse-checkout-cone-mode: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
@@ -42,7 +41,14 @@ jobs:
       - name: Install the editor and run focused tests
         run: |
           set -euo pipefail
-          cp -R build-config/editor/overlay/. .
+          cp -R build-config/editor/pentiment-overlay/. .
+          if [[ -d build-config/editor/pentiment-overlay-parts ]]; then
+            while IFS= read -r dir; do
+              target="${dir#build-config/editor/pentiment-overlay-parts/}"
+              mkdir -p "$(dirname "$target")"
+              cat "$dir"/part-* > "$target"
+            done < <(find build-config/editor/pentiment-overlay-parts -type f -name 'part-0000' | sed 's|/part-0000$||')
+          fi
           target=dm/ios/Sources
           python build-config/editor/test_editor.py "$target"
           xcrun clang -std=c11 -Wall -Wextra -Werror -I "$target" build-config/editor/test_geometry.c -o "$RUNNER_TEMP/pad-test"
@@ -58,14 +64,14 @@ jobs:
           if ! xcrun -sdk iphoneos metal --version; then xcodebuild -downloadComponent MetalToolchain; fi
           python -m pip install lz4 fonttools cryptography
           for slot in original metadata; do
-            find "build-config/$slot" -type f -name 'part-*' | LC_ALL=C sort | while read -r part; do cat "$part"; done > "$RUNNER_TEMP/$slot.enc"
+            find "build-config/games/$BUILD_GAME/$slot" -type f -name 'part-*' | LC_ALL=C sort | while read -r part; do cat "$part"; done > "$RUNNER_TEMP/$slot.enc"
             python build-config/scripts/ipa_crypto.py decrypt "$RUNNER_TEMP/$slot.enc" "$RUNNER_TEMP/$slot.tar.xz"
           done
           python -u build-config/editor/relink.py "$GITHUB_WORKSPACE" "$RUNNER_TEMP/original.tar.xz" "$RUNNER_TEMP/metadata.tar.xz" "$RUNNER_TEMP/game" "$RUNNER_TEMP/launcher.ipa"
           python build-config/scripts/ipa_crypto.py encrypt "$RUNNER_TEMP/launcher.ipa" "$RUNNER_TEMP/launcher.enc"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: unicorn-editor-encrypted
+          name: pad-editor-${{ inputs.game }}-encrypted
           path: ${{ runner.temp }}/launcher.enc
           if-no-files-found: error
           compression-level: 0
