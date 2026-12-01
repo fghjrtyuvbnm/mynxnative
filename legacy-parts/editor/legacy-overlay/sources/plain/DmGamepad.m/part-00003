@@ -1,0 +1,140 @@
+.x, a.y - b.y); }
+#include "PadEditorMethods.inc"
+- (BOOL)hasCustomFace {
+    return [self editEntry:B_A].scale || [self editEntry:B_B].scale || [self editEntry:B_X].scale || [self editEntry:B_Y].scale;
+}
+- (BOOL)rightStickAt:(CGPoint)p {
+    return [self showsRightStick] ? dist(p, self.rightStickHome) <= [self stickR:1] * K_STICK_GRAB : [self inRightArea:p];
+}
+
+- (int)btnAt:(CGPoint)p {   // locked keys (tested on touch-down only, then locked)
+    CGFloat u = self.u;
+    for (int i = 0; i < (int)(sizeof k_btns / sizeof *k_btns); i++) { int b = k_btns[i];
+        if (fullOnly(b) && !_full) continue;
+        BOOL hit = isDrop(b) ? dist(p, [self dropCenter:b]) <= [self dropR:b] * [self controlScale:b] * 1.35
+                 : isClick(b) ? dist(p, [self clickCenter:b]) <= K_CLICK_R * u * [self controlScale:b] * 1.35
+                 : CGRectContainsPoint(CGRectInset([self pillRect:b], -8 * u, -8 * u), p);
+        if (hit) return b; }
+    return -1;
+}
+- (BOOL)inSwap:(CGPoint)p { return dist(p, self.swapCenter) <= K_SWAP_R * self.u * 1.6; }
+- (uint64_t)faceAt:(CGPoint)p {   // keys under the finger in the diamond (between two keys both count)
+    uint64_t m = 0; CGFloat r = self.faceR * 1.25;
+    for (int b = B_A; b <= B_Y; b++) if (dist(p, [self facePos:b]) <= r * [self controlScale:b]) m |= 1ull << b;
+    return m;
+}
+- (uint64_t)dpadAt:(CGPoint)p {   // 8 directions: 45° each, diagonals press two keys; a small centre circle counts as none
+    CGPoint c = self.dpadCenter; CGFloat dx = p.x - c.x, dy = p.y - c.y;
+    if (hypot(dx, dy) < self.dpadR * 0.25) return 0;
+    double a = atan2(-dy, dx) * 180 / M_PI; uint64_t m = 0;
+    if (a > -67.5 && a < 67.5) m |= 1ull << B_RIGHT;
+    if (a > 22.5 && a < 157.5) m |= 1ull << B_UP;
+    if (a > 112.5 || a < -112.5) m |= 1ull << B_LEFT;
+    if (a < -22.5 && a > -157.5) m |= 1ull << B_DOWN;
+    return m;
+}
+- (CGPoint)knobOffset:(int)i {   // knob offset from the stick centre (clamped to the stick radius)
+    if (!_stick[i]) return CGPointZero;
+    CGPoint h = [self stickCentre:i]; CGFloat dx = _stickNow[i].x - h.x, dy = _stickNow[i].y - h.y, d = hypot(dx, dy), R = [self stickR:i];
+    if (d > R) { dx *= R / d; dy *= R / d; }
+    return CGPointMake(dx, dy);
+}
+
+// ---- Touch ----
+- (void)recompute {
+    uint64_t face = 0; for (UITouch *t in _faceOf) face |= [_faceOf objectForKey:t].unsignedLongLongValue;
+    uint64_t btn = 0, dpad = 0; BOOL swap = NO;
+    for (UITouch *t in _owner) { uint64_t v = [_owner objectForKey:t].unsignedLongLongValue; int c = (int)(v & 0xff);
+        if (c == C_BTN) btn |= 1ull << (v >> 8);
+        else if (c == C_DPAD) dpad |= [self dpadAt:[t locationInView:self]];
+        else if (c == C_SWAP) swap = YES; }
+    int32_t ax[4] = {0};
+    for (int i = 0; i < 2; i++) {
+        CGPoint o = [self knobOffset:i]; CGFloat R = [self stickR:i], d = hypot(o.x, o.y), dz = R * K_DEAD;
+        if (d <= dz) continue;
+        CGFloat m = fmin((d - dz) / (R * K_FULL - dz), 1) / d;   // outside the dead zone: 0 rising to full at the full-tilt radius
+        ax[i * 2] = (int32_t)lrint(o.x * m * 32767); ax[i * 2 + 1] = (int32_t)lrint(-o.y * m * 32767);   // host: up is positive; rounded so full tilt is exactly 32767
+    }
+    BOOL changed = face != _faceBits || dpad != _dpadBits || btn != _btnBits || swap != _swapHeld;
+    uint64_t pressed = (face | dpad | btn) & ~(_faceBits | _dpadBits | _btnBits);
+    unsigned gripping = (_stick[0] ? 1u : 0) | (_stick[1] ? 2u : 0);
+    if (pressed || (swap && !_swapHeld) || (gripping & ~_hapticSticks)) {
+        [_touchFeedback impactOccurredWithIntensity:0.6]; [_touchFeedback prepare];
+    }
+    _hapticSticks = gripping;
+    _faceBits = face; _dpadBits = dpad; _btnBits = btn; _swapHeld = swap;
+    pthread_mutex_lock(&g_mu);
+    g_touch_btn = face | dpad | btn; g_touch_lx = ax[0]; g_touch_ly = ax[1]; g_touch_rx = ax[2]; g_touch_ry = ax[3];
+    pthread_mutex_unlock(&g_mu);
+    publish();
+    BOOL stick = _stick[0] != nil;   // only the left stick is drawn: the right one needs no refresh
+    if (changed || stick || _stickShown) [self refresh];   // also refresh on the stick release so the knob returns to the centre
+    _stickShown = stick;
+}
+// Touches no control takes (all of them while a physical controller is connected) go to the game's touch screen, normalized on the 16:9 picture that front_ios.m
+// centres in the screen: Super Mario Galaxy's pointer in handheld mode (profile op_mode). The host reports them only in handheld mode, as on the Switch (hle_hid.c touch_read)
+- (void)pushGame {
+    CGRect b = self.bounds; CGFloat w = b.size.width, h = b.size.height;
+    if (w <= 0 || h <= 0) return;
+    if (w / h > 16.0 / 9.0) w = h * 16.0 / 9.0; else h = w * 9.0 / 16.0;
+    CGFloat x0 = (b.size.width - w) / 2, y0 = (b.size.height - h) / 2;
+    dm_touch t[16]; int n = 0;
+    for (int i = 0; i < 16; i++) if (_game[i]) {
+        CGPoint p = [_game[i] locationInView:self];
+        t[n++] = (dm_touch){(uint32_t)i, (float)fmin(fmax((p.x - x0) / w, 0), 0.999), (float)fmin(fmax((p.y - y0) / h, 0), 0.999)};
+    }
+    dm_touch_set(t, n);
+}
+- (BOOL)gameBegin:(UITouch *)t {
+    for (int i = 0; i < 16; i++) if (!_game[i]) { _game[i] = t; [_owner setObject:@(C_GAME | (uint64_t)i << 8) forKey:t]; return YES; }
+    return NO;
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e {
+    if (_editBar) {
+        if (!_editFinger) {
+            UITouch *finger = ts.anyObject;
+            CGPoint p = [finger locationInView:self];
+            _editSelected = [self editorHit:p];
+            if (_editSelected >= 0) {
+                CGPoint c = [self editorCenter:_editSelected];
+                _editOffset = CGPointMake(c.x - p.x, c.y - p.y);
+                _editFinger = finger;
+            }
+            [self setNeedsLayout];
+        }
+        return;
+    }
+    BOOL game = NO;
+    for (UITouch *t in ts) {
+        if (_padOff) { game |= [self gameBegin:t]; continue; }
+        CGPoint p = [t locationInView:self]; int hit = _tap ? -1 : [self btnAt:p];
+        if (hit >= 0) { [_owner setObject:@(C_BTN | (uint64_t)hit << 8) forKey:t]; continue; }
+        if ([self inSwap:p]) { [_owner setObject:@(C_SWAP) forKey:t]; continue; }
+        if (_tap) { game |= [self gameBegin:t]; continue; }
+        // diamond, D-pad, left stick: take the one with the smallest distance / grab radius, if it is <= 1
+        CGFloat best = 1; int kind = C_NONE, idx = 0;
+        CGFloat f = [self hasCustomFace] ? ([self faceAt:p] ? 0 : 2) : dist(p, self.faceCenter) / (self.faceGap + self.faceR * 1.6); if (f <= best) { best = f; kind = C_FACE; }
+        if (_full) { CGFloat d = dist(p, self.dpadCenter) / (self.dpadR * K_DPAD_GRAB); if (d < best) { best = d; kind = C_DPAD; } }
+        if (!_stick[0]) { CGFloat s = dist(p, self.stickHome) / ([self stickR:0] * K_STICK_GRAB); if (s < best) { best = s; kind = C_STICK; } }
+        if (kind == C_NONE && _full && !_stick[1] && [self rightStickAt:p]) { kind = C_STICK; idx = 1; _rCentre = p; }   // the right stick: centred where the touch lands
+        if (kind == C_FACE) { [_owner setObject:@(C_FACE) forKey:t]; [_faceOf setObject:@([self faceAt:p]) forKey:t]; }
+        else if (kind == C_DPAD) [_owner setObject:@(C_DPAD) forKey:t];
+        else if (kind == C_STICK) { [_owner setObject:@(C_STICK | (uint64_t)idx << 8) forKey:t]; _stick[idx] = t; _stickNow[idx] = p; }
+        else game |= [self gameBegin:t];
+    }
+    if (game) [self pushGame];
+    [self recompute];
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e {
+    if (_editBar) {
+        if (_editFinger && [ts containsObject:_editFinger] && _editPinch.state != UIGestureRecognizerStateChanged &&
+            _editPinch.state != UIGestureRecognizerStateBegan) {
+            CGPoint p = [_editFinger locationInView:self];
+            p = CGPointMake(p.x + _editOffset.x, p.y + _editOffset.y);
+            [self editPlace:p control:_editSelected scale:[self controlScale:_editSelected] snap:_editSnap];
+        }
+        return;
+    }
+    BOOL game = NO;
+    for (UITouch *t in ts) {
+        uint64_t v = [_owner objectForKey:t].unsignedLongLongValue; int c = (int)(v & 0xff); CGPoint p = [t locationInVie
