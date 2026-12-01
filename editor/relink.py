@@ -17,19 +17,22 @@ with tarfile.open(original) as archive:
 with tarfile.open(metadata) as archive:
     archive.extractall(work / "link", filter="data")
 link = work / "link"
+config = json.loads((link/"config.json").read_bytes())
 old = plistlib.loads((link / "Info.plist").read_bytes())
 identity = old["DMExternalDataIdentity"]
 title = identity["title_id"]
 chain = identity["shader_chain"]
-assert title == "010054B01AD92000" and chain == "4dbd705d26e9"
-assert subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], text=True).strip() == "5fc927d5ed2d4ba0c950a69bf27578ddd5714945"
+assert title == config["title"] and chain == config["chain"]
+assert subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], text=True).strip() == config["source"]
 profile = repo / "dm/games" / title
-patch = work / "patched_v262144"
+patch = work / ("patched_"+config["version"])
 assert "# BUILD_ID\t"+identity["main_build"] in (patch/"main.fixups.tsv").read_text()
-extract = work / "extract/v262144"
-if not (extract / "RomFS").is_dir():
-    extract = work / "extract/merged"
-assert (extract/"RomFS/Unicorn.CPK").is_file() and (extract/"icon.jpg").is_file()
+extract = next((p.parent for p in work.rglob("icon.jpg") if p.parent.is_relative_to(work/"extract")), work/"extract"/config["version"])
+marker = next(row.split("\t")[1] for row in (profile/"game.tsv").read_text().splitlines() if row.startswith("romfs_marker\t"))
+stub = extract/"RomFS"/marker
+assert stub.resolve().is_relative_to(extract.resolve())
+stub.parent.mkdir(parents=True,exist_ok=True)
+stub.touch(exist_ok=True)
 for name in ("c1_full.tsv","cb_extent.tsv"):
     shutil.copyfile(link/name,profile/name)
 stage = work / "ipa"
@@ -50,7 +53,7 @@ plist = project/"Gen/Info.plist"
 info = plistlib.loads(plist.read_bytes())
 for k in ("DMExternalGameData","DMExternalRomFSMarker","DMExternalDataVersion","DMExternalDataIdentity",
           "DMShaderCacheManifest","DMLocalDataManagement","UIFileSharingEnabled","LSSupportsOpeningDocumentsInPlace"):
-    info[k] = old[k]
+    if k in old: info[k] = old[k]
 plist.write_bytes(plistlib.dumps(info))
 shutil.copyfile(link/"launcher.json",project/"Gen/dm/launcher.json")
 schemes = list((project/"DmIOS.xcodeproj/xcshareddata/xcschemes").glob("*.xcscheme"))

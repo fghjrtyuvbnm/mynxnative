@@ -1,6 +1,6 @@
 // DmGamepad's editor uses the same point and radius as normal rendering and input.
 - (BOOL)canEditPad {
-    return !_preview && !_tabletPad && !_hasActionPad && !_tap && !_padOff;
+    return !_tap && !_padOff;
 }
 
 - (NSString *)editorKey {
@@ -19,13 +19,13 @@
 }
 
 - (CGFloat)controlScale:(int)control {
-    if (_preview || _tabletPad || _hasActionPad || _tap) return 1;
+    if (_tap) return 1;
     double scale = [self editEntry:control].scale;
     return scale > 0 ? scale : 1;
 }
 
 - (CGPoint)editableCenter:(int)control fallback:(CGPoint)fallback margin:(CGFloat)margin {
-    if (_preview || _tabletPad || _hasActionPad || _tap) return fallback;
+    if (_tap) return fallback;
     DmPadEditEntry entry = [self editEntry:control];
     CGRect s = self.safe;
     if (entry.scale <= 0 || CGRectIsEmpty(s)) return fallback;
@@ -36,7 +36,7 @@
 }
 
 - (BOOL)showsRightStick {
-    return _tabletPad || (!_hasActionPad && _full && (_editBar || [self editEntry:E_RIGHT].scale > 0));
+    return !_tap && _full && (_editBar || [self editEntry:E_RIGHT].scale > 0);
 }
 
 - (CGPoint)rightStickHome {
@@ -144,7 +144,7 @@
     _editBar = nil;
     _editDraft = nil;
     _editFinger = nil;
-    _menu.hidden = _padOff;
+    _menu.hidden = NO;
     [self reset];
     [self setNeedsLayout];
 }
