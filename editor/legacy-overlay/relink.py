@@ -37,6 +37,18 @@ if key=="resonance":
     from restore_reference import restore
     from build_cache_launcher import set_defaults
     apply_profile(repo)
+    grant=config_root.parents[1]/"games/resonance/grant.enc"
+    sys.path.insert(0,str(config_root.parents[1]/"scripts"))
+    from ipa_crypto import transform
+    current=work/"reference-transfer.json"
+    previous=json.loads(current.read_bytes())
+    replacement=work/"new-transfer.json"
+    transform(grant,replacement,bytes.fromhex(os.environ["BUILD_CIPHER_KEY"]),True)
+    manifest=json.loads(replacement.read_bytes())
+    assert manifest["files"]==previous["files"]
+    for old_part,new_part in zip(previous["parts"],manifest["parts"],strict=True):
+        assert {k:v for k,v in old_part.items() if k!="url"}=={k:v for k,v in new_part.items() if k!="url"}
+    replacement.replace(current)
     restore(work)
     profile=repo/"dm/games"/title
     set_defaults(profile)
