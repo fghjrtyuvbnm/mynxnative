@@ -84,10 +84,8 @@ if cfg["runtime"]=="legacy":
         rows=settings.read_text().splitlines()
         # The generated table is replaced by the installed launcher JSON below.
         # The old parser cannot read the two new build-time setting definitions.
-        rows=[line for line in rows if line.split("	",1)[0] not in {"DM_PHONE_MOTION","DM_PAD_SWAP_FACE"}]
-        settings.write_text("
-".join(rows)+"
-")
+        rows=[line for line in rows if line.split(chr(9),1)[0] not in {"DM_PHONE_MOTION","DM_PAD_SWAP_FACE"}]
+        settings.write_text(chr(10).join(rows)+chr(10))
     sys.path[:0]=[str(repo/d) for d in ("dm/games","dm/tools","scripts")]
     import game, profile_guess, build_ipa_from_nsp
     os.environ.update(env)
