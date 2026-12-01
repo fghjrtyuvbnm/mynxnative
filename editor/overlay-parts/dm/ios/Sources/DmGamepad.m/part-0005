@@ -1,0 +1,22 @@
+ on) { [g_view setTouchFeedback:on]; }
+int dm_pad_layout(void) { return g_view ? [g_view padLayout] : 0; }
+bool dm_pad_layout_offered(int layout) { return g_view && [g_view offersLayout:layout]; }
+bool dm_pad_has_botw_layouts(void) { return [g_view hasBotwLayouts]; }
+void dm_pad_layout_set(int layout) { [g_view setPadLayout:layout]; }
+bool dm_pad_edit_available(void) { return g_view && [g_view canEditPad]; }
+void dm_pad_edit_begin(void) { [g_view beginPadEdit]; }
+void dm_gamepad_active(void) {   // On become active: motion_apple.h, Switch 2 transport
+    dispatch_async(dispatch_get_main_queue(), ^{
+        for (GCController *c in GCController.controllers) dm_motion_rearm(c);
+        g_s2_off = 0; dm_switch2_active(1);
+        for (s2_pad *d = dm_switch2_pads(); d; d = d->next) s2pad_read(d);
+    });
+}
+void dm_gamepad_inactive(void) {   // On resign active: pause Switch 2 input until become active, and release everything held
+    dispatch_async(dispatch_get_main_queue(), ^{ g_s2_off = 1; dm_switch2_active(0); [g_view reset]; pads_release(); });
+    pthread_mutex_lock(&g_mu); g_shake_btn = 0; pthread_mutex_unlock(&g_mu); publish();
+}
+void dm_gamepad_reset(void) {   // Release everything held (e.g. an in-app alert such as front_user_select, which does not resign active)
+    dispatch_async(dispatch_get_main_queue(), ^{ [g_view reset]; pads_release(); });
+    pthread_mutex_lock(&g_mu); g_shake_btn = 0; pthread_mutex_unlock(&g_mu); publish();
+}
