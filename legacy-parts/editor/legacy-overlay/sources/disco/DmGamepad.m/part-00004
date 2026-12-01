@@ -1,0 +1,129 @@
+(&g_mu);
+    g_touch_btn = face | dpad | btn; g_touch_lx = ax[0]; g_touch_ly = ax[1]; g_touch_rx = ax[2]; g_touch_ry = ax[3];
+    pthread_mutex_unlock(&g_mu);
+    publish();
+    BOOL stick = _stick[0] != nil;   // only the left stick is drawn: the right one needs no refresh
+    if (changed || stick || _stickShown) [self refresh];   // also refresh on the stick release so the knob returns to the centre
+    _stickShown = stick;
+}
+// Touches no control takes go to the game's touch screen, normalized on front_ios.m's actual 16:9 viewport (including portrait and tabletop splits, and the cropped Fill picture): Super Mario Galaxy's pointer in handheld mode (profile op_mode). The host reports them only in handheld mode, as on the Switch (hle_hid.c touch_read)
+- (void)pushGame {
+    CGRect b = _layout.game;
+    if (b.size.width <= 0 || b.size.height <= 0) { dm_touch_set(NULL, 0); return; }
+    dm_touch t[16]; int n = 0;
+    for (int i = 0; i < 16; i++) if (_game[i]) {
+        CGPoint p = dm_game_touch_point(b, [_game[i] locationInView:self]);   // with Fill the game rectangle is larger than the view (DmLayout.h)
+        t[n++] = (dm_touch){(uint32_t)i, (float)p.x, (float)p.y};
+    }
+    dm_touch_set(t, n);
+}
+- (BOOL)gameBegin:(UITouch *)t {
+    if (CGRectIsEmpty(_layout.game) || (_layout.separated && !CGRectContainsPoint(_layout.game, [t locationInView:self]))) return NO;
+    for (int i = 0; i < 16; i++) if (!_game[i]) { _game[i] = t; [_owner setObject:@(C_GAME | (uint64_t)i << 8) forKey:t]; return YES; }
+    return NO;
+}
+// While an offline HTML page is shown over the picture (web_apple.m front_web_touch), a touch no control would take goes to the page instead of the game's touch screen:
+// the gamepad lets it through. The same tests as touchesBegan
+int front_web_touch(void);
+- (BOOL)controlAt:(CGPoint)p {
+    if (_editBar) return YES;
+    if (_padOff || (_layout.separated && !CGRectContainsPoint(_layout.controls, p))) return NO;
+    if (_tap) return NO;
+    if ([self btnAt:p] >= 0) return YES;
+    if ([self hasCustomFace] ? [self faceAt:p] != 0 : dist(p, self.faceCenter) <= self.faceGap + MAX(self.faceR * 1.6, self.faceHitR)) return YES;
+    if (_full && dist(p, self.dpadCenter) / MAX(self.dpadR * K_DPAD_GRAB, _layout.separated ? 22 : 0) < 1) return YES;
+    if (!_stick[0] && dist(p, self.stickHome) / MAX([self stickR:0] * K_STICK_GRAB, _layout.separated ? 22 : 0) < 1) return YES;
+    return _full && !_stick[1] && [self rightStickAt:p];
+}
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
+    UIView *v = [super hitTest:p withEvent:e];
+    return v == self && front_web_touch() && ![self controlAt:p] ? nil : v;
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e {
+    if (_editBar) {
+        if (!_editFinger) {
+            UITouch *finger = ts.anyObject;
+            CGPoint p = [finger locationInView:self];
+            _editSelected = [self editorHit:p];
+            if (_editSelected >= 0) {
+                CGPoint c = [self editorCenter:_editSelected];
+                _editOffset = CGPointMake(c.x - p.x, c.y - p.y);
+                _editFinger = finger;
+            }
+            [self setNeedsLayout];
+        }
+        return;
+    }
+    BOOL game = NO;
+    for (UITouch *t in ts) {
+        if (_padOff) { game |= [self gameBegin:t]; continue; }
+        CGPoint p = [t locationInView:self];
+        if (_layout.separated && !CGRectContainsPoint(_layout.controls, p)) { game |= [self gameBegin:t]; continue; }
+        int hit = _tap ? -1 : [self btnAt:p];   // the menu button took its own touches (menuTakes)
+        if (hit >= 0) { [_owner setObject:@(C_BTN | (uint64_t)hit << 8) forKey:t]; continue; }
+        if (_tap) { game |= [self gameBegin:t]; continue; }
+        // diamond, D-pad, left stick: take the one with the smallest distance / grab radius, if it is <= 1
+        CGFloat best = 1; int kind = C_NONE, idx = 0;
+        CGFloat f = [self hasCustomFace] ? ([self faceAt:p] ? 0 : 2) : dist(p, self.faceCenter) / (self.faceGap + MAX(self.faceR * 1.6, self.faceHitR)); if (f <= best) { best = f; kind = C_FACE; }
+        if (_full) { CGFloat d = dist(p, self.dpadCenter) / MAX(self.dpadR * K_DPAD_GRAB, _layout.separated ? 22 : 0); if (d < best) { best = d; kind = C_DPAD; } }
+        if (!_stick[0]) { CGFloat s = dist(p, self.stickHome) / MAX([self stickR:0] * K_STICK_GRAB, _layout.separated ? 22 : 0); if (s < best) { best = s; kind = C_STICK; } }
+        if (kind == C_NONE && _full && !_stick[1] && [self rightStickAt:p]) { kind = C_STICK; idx = 1; _rCentre = p; }   // the right stick: centred where the touch lands
+        if (kind == C_FACE) { [_owner setObject:@(C_FACE) forKey:t]; [_faceOf setObject:@([self faceAt:p]) forKey:t]; }
+        else if (kind == C_DPAD) [_owner setObject:@(C_DPAD) forKey:t];
+        else if (kind == C_STICK) { [_owner setObject:@(C_STICK | (uint64_t)idx << 8) forKey:t]; _stick[idx] = t; _stickNow[idx] = p; }
+        else game |= [self gameBegin:t];
+    }
+    if (game) [self pushGame];
+    [self recompute];
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e {
+    if (_editBar) {
+        if (_editFinger && [ts containsObject:_editFinger] && _editPinch.state != UIGestureRecognizerStateChanged &&
+            _editPinch.state != UIGestureRecognizerStateBegan) {
+            CGPoint p = [_editFinger locationInView:self];
+            p = CGPointMake(p.x + _editOffset.x, p.y + _editOffset.y);
+            [self editPlace:p control:_editSelected scale:[self controlScale:_editSelected] snap:_editSnap];
+        }
+        return;
+    }
+    BOOL game = NO;
+    for (UITouch *t in ts) {
+        uint64_t v = [_owner objectForKey:t].unsignedLongLongValue; int c = (int)(v & 0xff); CGPoint p = [t locationInView:self];
+        if (c == C_FACE) [_faceOf setObject:@([self faceAt:p]) forKey:t];
+        else if (c == C_STICK) { _stickNow[v >> 8] = p;
+            if ((v >> 8) == 1 && ![self showsRightStick]) { CGFloat d = dist(p, _rCentre), R = [self stickR:1];   // the right stick's centre follows a finger past its radius, so turning back responds at once
+                if (d > R) _rCentre = CGPointMake(p.x - (p.x - _rCentre.x) * R / d, p.y - (p.y - _rCentre.y) * R / d); } }
+        else if (c == C_GAME) game = YES;
+    }
+    if (game) [self pushGame];
+    [self recompute];
+}
+- (void)endTouches:(NSSet<UITouch *> *)ts tapped:(BOOL)ended {
+    if (_editBar) {
+        if (_editFinger && [ts containsObject:_editFinger]) _editFinger = nil;
+        return;
+    }
+    BOOL game = NO;
+    for (UITouch *t in ts) {
+        uint64_t v = [_owner objectForKey:t].unsignedLongLongValue;
+        if ((v & 0xff) == C_GAME && (v >> 8) < 16) { _game[v >> 8] = nil; game = YES; }
+        [_owner removeObjectForKey:t]; [_faceOf removeObjectForKey:t]; for (int i = 0; i < 2; i++) if (t == _stick[i]) _stick[i] = nil;
+    }
+    if (game) [self pushGame];
+    [self recompute];
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e { [self endTouches:ts tapped:YES]; }
+- (void)touchesCancelled:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e { [self endTouches:ts tapped:NO]; }
+- (void)reset { [_owner removeAllObjects]; [_faceOf removeAllObjects]; _stick[0] = _stick[1] = nil; _editFinger = nil; for (int i = 0; i < 16; i++) _game[i] = nil; [self pushGame]; [self recompute]; }
+
+// ---- Shapes ----
+static CGPathRef circlePath(CGPoint c, CGFloat r) { return CGPathCreateWithEllipseInRect(CGRectMake(c.x - r, c.y - r, 2 * r, 2 * r), NULL); }
+static CGPathRef dropPath(CGPoint c, CGFloat r, CGFloat tipAngle, CGFloat round) {   // teardrop: circle + two tangents meeting at the tip, tip slightly rounded
+    CGFloat d = r * K_DROP_TIP, th = acos(r / d);
+    CGPoint tip = CGPointMake(c.x + d * cos(tipAngle), c.y + d * sin(tipAngle));
+    CGPoint p1 = CGPointMake(c.x + r * cos(tipAngle + th), c.y + r * sin(tipAngle + th)), p2 = CGPointMake(c.x + r * cos(tipAngle - th), c.y + r * sin(tipAngle - th));
+    CGMutablePathRef p = CGPathCreateMutable();
+    CGPathMoveToPoint(p, NULL, p2.x, p2.y);
+    CGPathAddArcToPoint(p, NULL, tip.x, tip.y, p1.x, p1.y, round);
+    CGPathAddArc(p, NULL, c.x, c.y, r, tipAngle + th, tipAngle - th + 2 * M_PI, false);
+    

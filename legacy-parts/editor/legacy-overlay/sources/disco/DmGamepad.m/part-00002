@@ -1,0 +1,124 @@
+t;
+    UITouch *_game[16];                            // touches on the game's touch screen by finger slot
+}
+
+static UIColor *k_idle, *k_on, *k_line, *k_ringFill, *k_text, *k_textOn;
+static CAShapeLayer *shape(CALayer *parent) {
+    CAShapeLayer *l = [CAShapeLayer layer];
+    l.fillColor = k_idle.CGColor; l.strokeColor = k_line.CGColor; l.lineWidth = 1.5;
+    l.shadowColor = UIColor.blackColor.CGColor; l.shadowOpacity = 0.2; l.shadowRadius = 3; l.shadowOffset = CGSizeMake(0, 1);
+    [parent addSublayer:l]; return l;
+}
+static CATextLayer *label(CALayer *parent, NSString *s) {
+    CATextLayer *t = [CATextLayer layer];
+    t.string = s; t.alignmentMode = kCAAlignmentCenter; t.foregroundColor = k_text.CGColor;
+    [parent addSublayer:t]; return t;
+}
+static BOOL fullOnly(int b) { return b == B_LS || b == B_RS || b >= B_LEFT; }   // keys shown only in the 3D layout
+
+- (instancetype)initWithFrame:(CGRect)f {
+    if ((self = [super initWithFrame:f])) {
+        _layout = dm_layout(self.bounds, UIEdgeInsetsZero, NO, CGRectNull, DM_PICTURE_16_9);   // until the front end arranges it
+        [self registerForTraitChanges:@[UITraitDisplayScale.class] withHandler:^(id<UITraitEnvironment> environment, UITraitCollection *previous) {
+            [(UIView *)environment setNeedsLayout];
+        }];
+        self.multipleTouchEnabled = YES; self.opaque = NO; self.backgroundColor = UIColor.clearColor;
+        const char *feedback = getenv("DM_TOUCH_HAPTICS");
+        if (!feedback || atoi(feedback)) {
+            _touchFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+            [_touchFeedback prepare];
+        }
+        _owner = [NSMapTable strongToStrongObjectsMapTable]; _faceOf = [NSMapTable strongToStrongObjectsMapTable];
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            // each colour carries its own low opacity instead of lowering the whole view's alpha (that would add an off-screen pass for the full-screen layer)
+            k_idle = [UIColor colorWithWhite:1 alpha:0.14]; k_on = [UIColor colorWithWhite:1 alpha:0.45]; k_line = [UIColor colorWithWhite:1 alpha:0.38];
+            k_ringFill = [UIColor colorWithWhite:1 alpha:0.06]; k_text = [UIColor colorWithWhite:1 alpha:0.6]; k_textOn = [UIColor colorWithWhite:0 alpha:0.7];
+        });
+        _controls = [CALayer layer]; [self.layer addSublayer:_controls];
+        _ring = shape(_controls); _ring.fillColor = k_ringFill.CGColor;
+        _knob = shape(_controls);
+        CAShapeLayer *in = [CAShapeLayer layer]; in.fillColor = nil; in.strokeColor = k_line.CGColor; in.lineWidth = 1.5;   // inner ring of the knob
+        [_knob addSublayer:in];
+        _rightRing = shape(_controls); _rightRing.fillColor = k_ringFill.CGColor;
+        _rightKnob = shape(_controls);
+        _editSaved = [NSMutableDictionary dictionary];
+        for (NSString *key in @[@"DmPadEdit.1.2D", @"DmPadEdit.1.3D"]) {
+            NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:key];
+            if (saved) _editSaved[key] = saved;
+        }
+        static NSString *const names[B_N] = {@"A", @"B", @"X", @"Y", @"L3", @"R3", @"L", @"R", @"ZL", @"ZR", @"+", @"−"};
+        for (int b = 0; b < B_N; b++) {
+            _key[b] = shape(_controls);
+            if (names[b]) _label[b] = label(_key[b], names[b]);   // the D-pad arms carry no label
+        }
+        _menu = [DmMenuButton buttonWithType:UIButtonTypeCustom];
+        _menu.backgroundColor = k_idle; _menu.layer.borderColor = k_line.CGColor; _menu.layer.borderWidth = 1.5;
+        _menu.layer.shadowColor = UIColor.blackColor.CGColor; _menu.layer.shadowOpacity = 0.2; _menu.layer.shadowRadius = 3; _menu.layer.shadowOffset = CGSizeMake(0, 1);
+        _menu.tintColor = k_text; _menu.accessibilityLabel = @"Menu";
+        _menu.menu = CFBridgingRelease(dm_game_menu()); _menu.showsMenuAsPrimaryAction = YES;
+        __weak DmGamepad *weakSelf = self;
+        [_menu addAction:[UIAction actionWithHandler:^(UIAction *a) { (void)a; [weakSelf reset]; }] forControlEvents:UIControlEventMenuActionTriggered];   // the menu opens: release every key and touch first
+        [self addSubview:_menu];
+        NSNumber *saved = [NSUserDefaults.standardUserDefaults objectForKey:k_layout_key];
+        int l = saved ? (int)saved.integerValue : DM_GAME_PAD_LAYOUT;
+        if (l == 2 && dm_opmode() != 0) l = 0;   // Tap only in handheld mode (env.txt's DM_OPMODE may have changed it)
+        _full = l == 1; _tap = l == 2;
+        [self applyLayout];
+        NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+        [nc addObserver:self selector:@selector(padsChanged:) name:GCControllerDidConnectNotification object:nil];
+        [nc addObserver:self selector:@selector(padsChanged:) name:GCControllerDidDisconnectNotification object:nil];
+        pads_start();
+        [self padsChanged:nil];
+        motion_start();
+        phone_motion_start(self);
+    }
+    return self;
+}
+- (void)applyLayout {   // show / hide the controls for the current layout
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    for (int b = 0; b < B_N; b++) _key[b].hidden = _tap || (fullOnly(b) && !_full);
+    _ring.hidden = _knob.hidden = _tap;
+    [CATransaction commit];
+}
+- (int)padLayout { return _tap ? 2 : _full ? 1 : 0; }
+- (void)setPadLayout:(int)l {   // the in-game menu's pick: release every touch first (no key stays held), save, lay out again
+    [self finishPadEdit:NO];
+    if (l == 2 && dm_opmode() != 0) l = 0;
+    [self reset];
+    _full = l == 1; _tap = l == 2;
+    [NSUserDefaults.standardUserDefaults setObject:@(l) forKey:k_layout_key];
+    [self applyLayout]; [self setNeedsLayout];
+}
+- (void)opmodeChanged {
+    [self finishPadEdit:NO];   // docked: the Tap layout goes (the game reads no touch screen then), unsaved, so handheld mode at the next start brings it back
+    if (!_tap || dm_opmode() == 0) return;
+    [self reset]; _tap = NO; _full = NO; [self applyLayout]; [self setNeedsLayout];
+}
+- (void)setTouchFeedback:(BOOL)on {
+    if (!on) { _touchFeedback = nil; return; }
+    if (!_touchFeedback) { _touchFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight]; [_touchFeedback prepare]; }
+}
+
+// ---- Layout (points; computed inside the safe area) ----
+- (void)arrange:(DmLayout)layout {
+    if (CGRectEqualToRect(_layout.controls, layout.controls) && CGRectEqualToRect(_layout.game, layout.game) && _layout.separated == layout.separated && _layout.topSafeOnly == layout.topSafeOnly) return;
+    [self reset];   // A finger held across a pose change must not leave a key or game touch stuck.
+    _layout = layout;
+    [self setNeedsLayout];
+}
+- (CGRect)safe { return CGRectIntersection(_layout.controls, UIEdgeInsetsInsetRect(self.bounds, dm_game_safe_insets(self.bounds, self.safeAreaInsets, _layout.topSafeOnly))); }
+- (CGRect)corner { if (_layout.separated) return self.safe; UIEdgeInsets i = self.safeAreaInsets; i.left *= K_CORNER_IN; i.right *= K_CORNER_IN; return UIEdgeInsetsInsetRect(self.bounds, i); }   // the rectangle the bottom-corner controls use
+- (CGFloat)u { if (_layout.separated) { CGRect s = self.safe; return MIN(MIN(s.size.height / 430.0, s.size.width / 700.0), 1.3); } return MIN(self.bounds.size.height / 430.0, 1.3); }   // 1 = 430 points tall (iPhone Pro Max landscape)
+static CGPoint side(CGRect s, int right, CGFloat dx, CGFloat y) { return CGPointMake(right ? CGRectGetMaxX(s) - dx : CGRectGetMinX(s) + dx, y); }
+- (BOOL)portraitControls { return _layout.separated && self.bounds.size.height > self.bounds.size.width; }
+- (CGPoint)portraitThumbCenter:(BOOL)right {
+    CGRect s = self.safe;
+    return CGPointMake(CGRectGetMinX(s) + s.size.width * (right ? 0.72 : 0.28),
+                       CGRectGetMinY(s) + s.size.height * 0.58);
+}
+- (CGPoint)faceCenter { CGRect s = self.corner; CGFloat u = self.u;
+    if (self.portraitControls) return [self portraitThumbCenter:YES];
+    CGFloat edge = _layout.separated ? self.faceGap + self.faceHitR : 0;
+    return side(s, 1, MAX(K_FACE_X * u, edge), CGRectGetMaxY(s) - MAX(K_PAD_Y * u, edge)); }
+- (CGFloat)faceGap { return K_FACE_GAP * self

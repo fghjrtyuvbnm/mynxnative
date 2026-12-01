@@ -1,0 +1,83 @@
+ fputs("external data import: ready for offline play\n", stderr)
+                DispatchQueue.main.async { self.showReady(installed) }
+            } catch {
+                fputs("external data import: \(error.localizedDescription)\n", stderr)
+                DispatchQueue.main.async { self.message = error.localizedDescription; self.busy = false }
+            }
+        }
+    }
+    func clearData() {
+        guard !busy, !started, let local, let session,
+              let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        busy = true
+        ready = false
+        message = "Clearing game data..."
+        let savePath = ProcessInfo.processInfo.environment["DM_SAVE"]
+        queue.async {
+            session.clearSelection()
+            let result = Result {
+                try local.clear(documents: documents, cache: self.shaderCacheParent, extraSavePath: savePath)
+            }
+            DispatchQueue.main.async {
+                self.imported = false
+                self.folderName = "No folder selected"
+                switch result {
+                case .success: self.message = "Game data cleared. Choose a folder to play again."
+                case .failure(let error): self.message = error.localizedDescription
+                }
+                self.busy = false
+            }
+        }
+    }
+    func activate(_ completion: @escaping (Bool) -> Void) {
+        if !enabled { completion(true); return }
+        guard ready, !busy, !started, let session = session else { completion(false); return }
+        busy = true
+        queue.async {
+            do {
+                try session.start { layout in
+                    if let temp = getenv("DM_TEMP") {
+                        try FileManager.default.createDirectory(atPath: String(cString: temp), withIntermediateDirectories: true)
+                    }
+                    let paths: [String: String?] = ["DM_ROMFS": layout.romfs.path, "DM_MSL_DIR": layout.msl.path, "DM_AOC_DIR": layout.aoc?.path]
+                    var previous: [String: String] = [:]
+                    for key in paths.keys { if let value = getenv(key) { previous[key] = String(cString: value) } }
+                    for (key, value) in paths {
+                        let status = value.map { setenv(key, $0, 1) } ?? unsetenv(key)
+                        if status != 0 {
+                            for oldKey in paths.keys { if let value = previous[oldKey] { setenv(oldKey, value, 1) } else { unsetenv(oldKey) } }
+                            throw GameDataError.environment
+                        }
+                    }
+                }
+                DispatchQueue.main.async { self.started = true; self.busy = false; completion(true) }
+            } catch {
+                fputs("external data launch: \(error.localizedDescription)\n", stderr)
+                DispatchQueue.main.async { self.message = error.localizedDescription; self.ready = false; self.busy = false; completion(false) }
+            }
+        }
+    }
+}
+
+struct GameDataFolderPicker: UIViewControllerRepresentable {
+    let picked: (URL) -> Void
+    let cancelled: () -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(picked: picked, cancelled: cancelled) }
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+        picker.allowsMultipleSelection = false; picker.delegate = context.coordinator
+        return picker
+    }
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let picked: (URL) -> Void; let cancelled: () -> Void
+        init(picked: @escaping (URL) -> Void, cancelled: @escaping () -> Void) { self.picked = picked; self.cancelled = cancelled }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            if let url = urls.first { picked(url) } else { cancelled() }
+        }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { cancelled() }
+    }
+}
+
+@_cdecl("dm_external_data_configured")
+public func dmExternalDataConfigured() -> Bool { ExternalGameDataStore.shared.started }
