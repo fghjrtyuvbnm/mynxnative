@@ -1,0 +1,122 @@
+tateChanged &&
+            _editPinch.state != UIGestureRecognizerStateBegan) {
+            CGPoint p = [_editFinger locationInView:self];
+            p = CGPointMake(p.x + _editOffset.x, p.y + _editOffset.y);
+            [self editPlace:p control:_editSelected scale:[self controlScale:_editSelected] snap:_editSnap];
+        }
+        return;
+    }
+    BOOL game = NO;
+    for (UITouch *t in ts) {
+        uint64_t v = [_owner objectForKey:t].unsignedLongLongValue; int c = (int)(v & 0xff); CGPoint p = [t locationInView:self];
+        if (c == C_FACE) [_faceOf setObject:@([self faceAt:p]) forKey:t];
+        else if (c == C_STICK) { _stickNow[v >> 8] = p;
+            if ((v >> 8) == 1 && ![self showsRightStick]) { CGFloat d = dist(p, _rCentre), R = [self stickR:1];   // the right stick's centre follows a finger past its radius, so turning back responds at once
+                if (d > R) _rCentre = CGPointMake(p.x - (p.x - _rCentre.x) * R / d, p.y - (p.y - _rCentre.y) * R / d); } }
+        else if (c == C_GAME) game = YES;
+    }
+    if (game) [self pushGame];
+    [self recompute];
+}
+- (void)endTouches:(NSSet<UITouch *> *)ts tapped:(BOOL)ended {
+    if (_editBar) {
+        if (_editFinger && [ts containsObject:_editFinger]) _editFinger = nil;
+        return;
+    }
+    BOOL swap = NO, game = NO;
+    for (UITouch *t in ts) {
+        uint64_t v = [_owner objectForKey:t].unsignedLongLongValue;
+        if (ended && (v & 0xff) == C_SWAP && [self inSwap:[t locationInView:self]]) swap = YES;   // layout button: counts only when released on the button
+        if ((v & 0xff) == C_GAME && (v >> 8) < 16) { _game[v >> 8] = nil; game = YES; }
+        [_owner removeObjectForKey:t]; [_faceOf removeObjectForKey:t]; for (int i = 0; i < 2; i++) if (t == _stick[i]) _stick[i] = nil;
+    }
+    if (game) [self pushGame];
+    [self recompute];
+    if (swap) [self nextLayout];
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e { [self endTouches:ts tapped:YES]; }
+- (void)touchesCancelled:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e { [self endTouches:ts tapped:NO]; }
+- (void)reset { [_owner removeAllObjects]; [_faceOf removeAllObjects]; _stick[0] = _stick[1] = nil; _editFinger = nil; for (int i = 0; i < 16; i++) _game[i] = nil; [self pushGame]; [self recompute]; }
+
+// ---- Shapes ----
+static CGPathRef circlePath(CGPoint c, CGFloat r) { return CGPathCreateWithEllipseInRect(CGRectMake(c.x - r, c.y - r, 2 * r, 2 * r), NULL); }
+static CGPathRef dropPath(CGPoint c, CGFloat r, CGFloat tipAngle, CGFloat round) {   // teardrop: circle + two tangents meeting at the tip, tip slightly rounded
+    CGFloat d = r * K_DROP_TIP, th = acos(r / d);
+    CGPoint tip = CGPointMake(c.x + d * cos(tipAngle), c.y + d * sin(tipAngle));
+    CGPoint p1 = CGPointMake(c.x + r * cos(tipAngle + th), c.y + r * sin(tipAngle + th)), p2 = CGPointMake(c.x + r * cos(tipAngle - th), c.y + r * sin(tipAngle - th));
+    CGMutablePathRef p = CGPathCreateMutable();
+    CGPathMoveToPoint(p, NULL, p2.x, p2.y);
+    CGPathAddArcToPoint(p, NULL, tip.x, tip.y, p1.x, p1.y, round);
+    CGPathAddArc(p, NULL, c.x, c.y, r, tipAngle + th, tipAngle - th + 2 * M_PI, false);
+    CGPathCloseSubpath(p); return p;
+}
+static CGPathRef armPath(CGPoint c, CGFloat R, CGFloat w, CGFloat in, CGFloat angle, CGFloat round) {   // one D-pad arm: an upward pentagon (tip toward the centre) rotated by angle around the centre
+    CGPoint v[5] = {{-w, -R}, {w, -R}, {w, -(in + w)}, {0, -in}, {-w, -(in + w)}};
+    CGFloat cs = cos(angle), sn = sin(angle);
+    for (int i = 0; i < 5; i++) v[i] = CGPointMake(c.x + v[i].x * cs - v[i].y * sn, c.y + v[i].x * sn + v[i].y * cs);
+    CGMutablePathRef p = CGPathCreateMutable();
+    CGPathMoveToPoint(p, NULL, (v[4].x + v[0].x) / 2, (v[4].y + v[0].y) / 2);
+    for (int i = 0; i < 5; i++) CGPathAddArcToPoint(p, NULL, v[i].x, v[i].y, v[(i + 1) % 5].x, v[(i + 1) % 5].y, round);
+    CGPathCloseSubpath(p); return p;
+}
+static void setPath(CAShapeLayer *l, CGPathRef p) { l.path = p; l.shadowPath = p; CGPathRelease(p); }
+static void placeLabel(CATextLayer *t, CGPoint c, CGFloat fs) {
+    CTFontRef f = CTFontCreateUIFontForLanguage(kCTFontUIFontEmphasizedSystem, fs, NULL);
+    t.font = f; t.fontSize = fs;
+    CGFloat h = CTFontGetAscent(f) + CTFontGetDescent(f) + CTFontGetLeading(f), w = fs * 3;
+    t.frame = CGRectMake(c.x - w / 2, c.y - h / 2, w, h);
+    CFRelease(f);
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    UIWindowScene *ws = self.window.windowScene; if (ws) atomic_store(&g_iface_orient, (int)ws.effectiveGeometry.interfaceOrientation);
+    CGFloat u = self.u;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    _controls.frame = self.layer.bounds;
+    for (int b = B_A; b <= B_Y; b++) { CGPoint c = [self facePos:b]; setPath(_key[b], circlePath(c, self.faceR * [self controlScale:b])); placeLabel(_label[b], c, 20 * u * [self controlScale:b]); }
+    for (int i = 0; i < (int)(sizeof k_btns / sizeof *k_btns); i++) { int b = k_btns[i];
+        if (isDrop(b)) {
+            BOOL right = b == B_ZR || b == B_R; CGPoint c = [self dropCenter:b];
+            CGFloat factor = [self controlScale:b];
+            setPath(_key[b], dropPath(c, [self dropR:b] * factor, right ? -M_PI_4 : -3 * M_PI_4, 4 * u * factor)); placeLabel(_label[b], c, 16 * u * factor);   // tip toward the near top corner
+        } else if (isClick(b)) {
+            CGPoint c = [self clickCenter:b]; setPath(_key[b], circlePath(c, K_CLICK_R * u * [self controlScale:b])); placeLabel(_label[b], c, 13 * u * [self controlScale:b]);
+        } else {
+            CGRect rc = [self pillRect:b];
+            setPath(_key[b], CGPathCreateWithRoundedRect(rc, rc.size.height / 2, rc.size.height / 2, NULL)); placeLabel(_label[b], CGPointMake(CGRectGetMidX(rc), CGRectGetMidY(rc)), 18 * u * [self controlScale:b]);
+        }
+    }
+    static const struct { int b; CGFloat angle; } arms[] = {{B_UP, 0}, {B_RIGHT, M_PI_2}, {B_DOWN, M_PI}, {B_LEFT, -M_PI_2}};   // the same arm in 90° steps
+    for (int i = 0; i < 4; i++) setPath(_key[arms[i].b], armPath(self.dpadCenter, self.dpadR, K_ARM_W * u * [self controlScale:E_DPAD], K_ARM_IN * u * [self controlScale:E_DPAD], arms[i].angle, 6 * u * [self controlScale:E_DPAD]));
+    CGPoint sc = self.swapCenter; setPath(_swap, circlePath(sc, K_SWAP_R * u)); placeLabel(_swapLabel, sc, 12 * u);
+    setPath(_ring, circlePath(self.stickHome, [self stickR:0]));
+    CGFloat k = K_KNOB_R * u * [self controlScale:E_LEFT]; _knob.bounds = CGRectMake(0, 0, 2 * k, 2 * k);
+    setPath(_knob, circlePath(CGPointMake(k, k), k));
+    CAShapeLayer *in = (CAShapeLayer *)_knob.sublayers.firstObject; CGPathRef ip = circlePath(CGPointMake(k, k), k * 0.62);
+    in.frame = _knob.bounds; in.path = ip; CGPathRelease(ip);
+
+    CGFloat menuY = CGRectGetMinY(self.safe) + 44;
+    _menu.frame = CGRectMake(CGRectGetMidX(self.safe) - 22, menuY, 44, 36);
+    _menu.hidden = _editBar || ![self canEditPad];
+    BOOL rightStick = [self showsRightStick];
+    _rightRing.hidden = _rightKnob.hidden = !rightStick;
+    if (rightStick) {
+        CGFloat radius = [self stickR:1], knob = radius * 0.42;
+        setPath(_rightRing, circlePath(self.rightStickHome, radius));
+        _rightKnob.bounds = CGRectMake(0, 0, 2 * knob, 2 * knob);
+        setPath(_rightKnob, circlePath(CGPointMake(knob, knob), knob));
+    }
+    [self layoutEditGuide];
+    [CATransaction commit];
+    [self refresh];
+}
+- (void)safeAreaInsetsDidChange { [super safeAreaInsetsDidChange]; [self setNeedsLayout]; }
+- (void)refresh {   // pressed state → fill, sticks → knob position
+    uint64_t all = _faceBits | _dpadBits | _btnBits;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    for (int b = 0; b < B_N; b++) { BOOL on = (all >> b) & 1;
+        _key[b].fillColor = (on ? k_on : k_idle).CGColor; _label[b].foregroundColor = (on ? k_textOn : k_text).CGColor; }
+    _swap.fillColor = (_swapHeld ? k_on : k_idle).CGColor; _swapLabel.foregroundColor = (_swapHeld ? k_textOn : k_text).CGColor;
+    CGPoint h = self.stickHome, o = [self knobOffset:0];
+    _knob.position = CGPointMake(h.x + o.x, h.y + o.y); _knob.fillColor = (_stick[0] ? k_on : k_idle).CGColo

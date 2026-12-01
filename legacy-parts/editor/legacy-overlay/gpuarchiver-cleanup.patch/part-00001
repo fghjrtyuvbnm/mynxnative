@@ -1,0 +1,2 @@
+ [NSMutableArray array];
+     for (char **e = environ; *e; e++) {   // set at launch (Xcode, devicectl): before the env files, and the launcher keeps them

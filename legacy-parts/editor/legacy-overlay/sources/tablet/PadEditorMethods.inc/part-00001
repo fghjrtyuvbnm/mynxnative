@@ -1,0 +1,50 @@
+t s = self.safe;
+    CGFloat width = MIN(480, MAX(0, s.size.width - 12));
+    // Keep the original Plus and Minus controls above the editor buttons.
+    _editBar.frame = CGRectMake(CGRectGetMidX(s) - width / 2, CGRectGetMinY(s) + MIN(56, s.size.height / 4), width, 44);
+    if (!_editGuide) {
+        _editGuide = [CAShapeLayer layer];
+        _editGuide.fillColor = nil;
+        _editGuide.strokeColor = [UIColor.systemTealColor colorWithAlphaComponent:0.5].CGColor;
+        _editGuide.lineWidth = 1;
+        [_controls addSublayer:_editGuide];
+    }
+    _editGuide.hidden = NO;
+    _editGuide.frame = self.bounds;
+    CGMutablePathRef path = CGPathCreateMutable();
+    if (_editSnap && !CGRectIsEmpty(s)) {
+        for (CGFloat x = CGRectGetMinX(s) + 16; x < CGRectGetMaxX(s); x += 16) {
+            CGPathMoveToPoint(path, NULL, x, CGRectGetMinY(s));
+            CGPathAddLineToPoint(path, NULL, x, CGRectGetMaxY(s));
+        }
+        for (CGFloat y = CGRectGetMinY(s) + 16; y < CGRectGetMaxY(s); y += 16) {
+            CGPathMoveToPoint(path, NULL, CGRectGetMinX(s), y);
+            CGPathAddLineToPoint(path, NULL, CGRectGetMaxX(s), y);
+        }
+    }
+    if (_editSelected >= 0) {
+        CGPoint c = [self editorCenter:_editSelected];
+        CGFloat r = [self editorBaseRadius:_editSelected] * [self controlScale:_editSelected] + 5;
+        CGPathAddEllipseInRect(path, NULL, CGRectMake(c.x-r, c.y-r, 2*r, 2*r));
+    }
+    _editGuide.path = path;
+    CGPathRelease(path);
+}
+
+- (void)editButton:(NSUInteger)button sender:(UIButton *)sender {
+    if (button <= 1) {
+        CGFloat factor = button == 0 ? 0.9 : 1.1;
+        if (_editSelected >= 0) [self editResize:[self controlScale:_editSelected] * factor];
+        else [self editResizeAll:factor];
+    } else if (button == 2) {
+        _editSnap = !_editSnap;
+        sender.accessibilityValue = _editSnap ? @"On" : @"Off";
+        [self setNeedsLayout];
+    } else if (button == 3) {
+        [_editDraft removeAllObjects];
+        _editSelected = -1;
+        [self setNeedsLayout];
+    } else {
+        [self finishPadEdit:button == 5];
+    }
+}

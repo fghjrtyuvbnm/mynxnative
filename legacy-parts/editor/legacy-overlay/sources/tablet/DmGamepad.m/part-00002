@@ -1,0 +1,130 @@
+OOL _padOff;                                  // a physical controller is connected: every touch goes to the game
+    UITouch *_game[16];                            // touches on the game's touch screen by finger slot
+}
+
+static UIColor *k_idle, *k_on, *k_line, *k_ringFill, *k_text, *k_textOn;
+static CAShapeLayer *shape(CALayer *parent) {
+    CAShapeLayer *l = [CAShapeLayer layer];
+    l.fillColor = k_idle.CGColor; l.strokeColor = k_line.CGColor; l.lineWidth = 1.5;
+    l.shadowColor = UIColor.blackColor.CGColor; l.shadowOpacity = 0.2; l.shadowRadius = 3; l.shadowOffset = CGSizeMake(0, 1);
+    [parent addSublayer:l]; return l;
+}
+static CATextLayer *label(CALayer *parent, NSString *s) {
+    CATextLayer *t = [CATextLayer layer];
+    t.string = s; t.alignmentMode = kCAAlignmentCenter; t.foregroundColor = k_text.CGColor; t.contentsScale = UIScreen.mainScreen.scale;
+    [parent addSublayer:t]; return t;
+}
+static BOOL fullOnly(int b) { return b == B_LS || b == B_RS || b >= B_LEFT; }   // keys shown only in the 3D layout
+static UIImage *actionIcon(NSString *name) {
+    if ([name isEqualToString:@"bow"]) {
+        return [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(38, 38)] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+            (void)ctx;
+            UIBezierPath *p = [UIBezierPath bezierPath];
+            [p moveToPoint:CGPointMake(7, 12)];
+            [p addQuadCurveToPoint:CGPointMake(26, 31) controlPoint:CGPointMake(31, 7)];
+            [p addLineToPoint:CGPointMake(11, 27)]; [p addLineToPoint:CGPointMake(7, 12)];
+            [p moveToPoint:CGPointMake(8, 30)]; [p addLineToPoint:CGPointMake(31, 7)];
+            [p moveToPoint:CGPointMake(24, 8)]; [p addLineToPoint:CGPointMake(31, 7)];
+            [p addLineToPoint:CGPointMake(30, 14)];
+            [UIColor.whiteColor setStroke]; p.lineWidth = 2.2; p.lineCapStyle = kCGLineCapRound; p.lineJoinStyle = kCGLineJoinRound; [p stroke];
+        }];
+    }
+    UIImage *symbol = [UIImage systemImageNamed:name withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:27 weight:UIImageSymbolWeightSemibold]];
+    if (!symbol) return nil;
+    symbol = [symbol imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+    return [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(38, 38)] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        (void)ctx;
+        CGFloat s = MIN(29 / symbol.size.width, 29 / symbol.size.height);
+        CGSize sz = CGSizeMake(symbol.size.width * s, symbol.size.height * s);
+        [symbol drawInRect:CGRectMake((38 - sz.width) / 2, (38 - sz.height) / 2, sz.width, sz.height)];
+    }];
+}
+
+- (instancetype)initWithFrame:(CGRect)f preview:(BOOL)preview {
+    if ((self = [super initWithFrame:f])) {
+        self.multipleTouchEnabled = YES; self.opaque = NO; self.backgroundColor = UIColor.clearColor;
+        const char *feedback = getenv("DM_TOUCH_HAPTICS");
+        if (!preview && (!feedback || atoi(feedback))) {
+            _touchFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+            [_touchFeedback prepare];
+        }
+        _owner = [NSMapTable strongToStrongObjectsMapTable]; _faceOf = [NSMapTable strongToStrongObjectsMapTable];
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            // each colour carries its own low opacity instead of lowering the whole view's alpha (that would add an off-screen pass for the full-screen layer)
+            k_idle = [UIColor colorWithWhite:1 alpha:0.14]; k_on = [UIColor colorWithWhite:1 alpha:0.45]; k_line = [UIColor colorWithWhite:1 alpha:0.38];
+            k_ringFill = [UIColor colorWithWhite:1 alpha:0.06]; k_text = [UIColor colorWithWhite:1 alpha:0.6]; k_textOn = [UIColor colorWithWhite:0 alpha:0.7];
+        });
+        _controls = [CALayer layer]; [self.layer addSublayer:_controls];
+        _ring = shape(_controls); _ring.fillColor = k_ringFill.CGColor;
+        _knob = shape(_controls);
+        _preview = preview;
+        self.userInteractionEnabled = !preview;
+        _tabletPad = preview || (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad &&
+                                 [NSBundle.mainBundle.infoDictionary[@"DMTabletPad"] boolValue]);
+        _hasActionPad = !preview && _tabletPad &&
+            [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"org.nxnative.01007ef00011e000.v190"];
+        if (_hasActionPad) {
+            _botwLayout = dm_botw_saved_layout([NSUserDefaults.standardUserDefaults integerForKey:k_botw_layout_key]);
+            _actionPad = _botwLayout == DM_BOTW_ACTION;
+            _tabletPad = _botwLayout != DM_BOTW_CLASSIC_3D;
+        }
+        const char *size = getenv("DM_TABLET_PAD_SIZE"), *lift = getenv("DM_TABLET_PAD_LIFT");
+        _tabletSize = !preview && size ? atof(size) : 100;
+        _tabletLift = !preview && lift ? atof(lift) : 0;
+        if (_tabletPad || _hasActionPad) {
+            _rightRing = shape(_controls);
+            _rightRing.fillColor = k_ringFill.CGColor;
+            _rightKnob = shape(_controls);
+        }
+        CAShapeLayer *in = [CAShapeLayer layer]; in.fillColor = nil; in.strokeColor = k_line.CGColor; in.lineWidth = 1.5;   // inner ring of the knob
+        [_knob addSublayer:in];
+        _editSaved = [NSMutableDictionary dictionary];
+        for (NSString *key in @[@"DmPadEdit.1.2D", @"DmPadEdit.1.3D"]) {
+            NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:key];
+            if (saved) _editSaved[key] = saved;
+        }
+        static NSString *const names[B_N] = {@"A", @"B", @"X", @"Y", @"L3", @"R3", @"L", @"R", @"ZL", @"ZR", @"+", @"−"};
+        for (int b = 0; b < B_N; b++) {
+            _key[b] = shape(_controls);
+            if (names[b]) _label[b] = label(_key[b], names[b]);
+        }
+        if (_tabletPad || _hasActionPad) {
+            static NSString *const arrows[DM_TABLET_DIRECTIONS] = {@"↑", @"→", @"↓", @"←"};
+            for (int i = 0; i < DM_TABLET_DIRECTIONS; i++) {
+                int b = k_tabletDirections[i];
+                _label[b] = label(_key[b], arrows[i]);
+            }
+        }
+        if (_hasActionPad) {
+            static NSString *const icons[DM_ACTION_COUNT] = {
+                @"sword", @"shield", @"eye", @"shield", @"eye", @"lock.fill", @"xmark",
+                @"map", @"figure.cooldown", @"bow", @"sword", @"figure.jumprope",
+                @"hand.raised.fill", @"figure.run", @"backpack.fill", @"scope", @"arrow.up.right.circle", @"speaker.wave.2",
+            };
+            static NSString *const fallback[DM_ACTION_COUNT] = {
+                @"⚔", @"◇", @"◉", @"◇", @"◉", @"▣", @"×", @"▤", @"⌄",
+                @"🏹", @"⚔", @"↟", @"✋", @"»", @"▣", @"⊙", @"↗", @"♪",
+            };
+            static NSString *const badges[B_N] = {
+                @"A", @"B", @"X", @"Y", @"L3", @"R3", @"L", @"R", @"ZL", @"ZR", @"+", @"−", @"←", @"↑", @"→", @"↓",
+            };
+            for (int i = 0; i < DM_ACTION_COUNT; i++) {
+                _actionKey[i] = shape(_controls);
+                UIImage *icon = actionIcon(icons[i]);
+                if (icon) {
+                    _actionIcon[i] = [CALayer layer]; _actionIcon[i].contents = (__bridge id)icon.CGImage;
+                    [_actionKey[i] addSublayer:_actionIcon[i]];
+                } else _actionIcon[i] = label(_actionKey[i], fallback[i]);
+                if (i < 3) _actionCycle[i] = label(_actionKey[i], @"↻");
+                _actionBadge[i] = shape(_actionKey[i]);
+                _actionBadge[i].fillColor = [UIColor colorWithWhite:0.12 alpha:0.93].CGColor;
+                _actionLabel[i] = label(_actionBadge[i], badges[dm_action_buttons[i].button]);
+            }
+        }
+        _swap = shape(_controls); _swapLabel = label(_swap, @"");
+        if (!preview) {
+        _menu = [UIButton buttonWithType:UIButtonTypeSystem];
+        _menu.tintColor = k_text; _menu.accessibilityLabel = @"Virtual controls menu";
+        [_menu setImage:[UIImage systemImageNamed:@"ellipsis.circle"] forState:UIControlStateNormal];
+        __weak DmGamepad *weakS

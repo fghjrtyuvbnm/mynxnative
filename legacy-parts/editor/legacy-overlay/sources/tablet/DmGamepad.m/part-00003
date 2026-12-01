@@ -1,0 +1,144 @@
+elf = self;
+        _menu.menu = [UIMenu menuWithChildren:@[[UIAction actionWithTitle:@"Edit virtual controls"
+            image:nil identifier:nil handler:^(UIAction *action) {
+                (void)action;
+                dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf beginPadEdit]; });
+            }]]];
+        _menu.showsMenuAsPrimaryAction = YES;
+        [self addSubview:_menu];
+        }
+        if (preview) {
+            _full = YES;
+            [self applyLayout];
+            return self;
+        }
+        NSNumber *saved = [NSUserDefaults.standardUserDefaults objectForKey:k_layout_key];
+        _touchOnly = [NSBundle.mainBundle.infoDictionary[@"DMTouchOnly"] boolValue];
+        int l = dm_initial_pad_layout(DM_GAME_PAD_LAYOUT, (int)saved.integerValue, saved != nil, dm_opmode() == 0, _touchOnly);
+        if (l == 2 && dm_opmode() != 0) l = 0;   // Tap only in handheld mode (env.txt's DM_OPMODE may have changed it)
+        _full = _hasActionPad || _tabletPad || l == 1; _tap = !_full && l == 2;
+        [self applyLayout];
+        NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+        [nc addObserver:self selector:@selector(padsChanged:) name:GCControllerDidConnectNotification object:nil];
+        [nc addObserver:self selector:@selector(padsChanged:) name:GCControllerDidDisconnectNotification object:nil];
+        pads_start();
+        [self padsChanged:nil];
+        motion_start();
+        phone_motion_start(self);
+    }
+    return self;
+}
+- (void)applyLayout {   // show / hide the controls for the current layout
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    for (int b = 0; b < B_N; b++) _key[b].hidden = _actionPad || _tap || (fullOnly(b) && !_full);
+    for (int i = 0; i < DM_ACTION_COUNT; i++) _actionKey[i].hidden = !_actionPad;
+    for (int i = 0; i < DM_TABLET_DIRECTIONS; i++) _label[k_tabletDirections[i]].hidden = !_tabletPad;
+    _ring.hidden = _knob.hidden = _tap;
+    _rightRing.hidden = _rightKnob.hidden = !_tabletPad;
+    _swap.hidden = !_hasActionPad && (_tabletPad || !dm_layout_switch_visible(_tap, _touchOnly));
+    if (_hasActionPad) {
+        static NSString *const layoutNames[] = {@"iPad 3D", @"Action", @"Classic 3D"};
+        _swapLabel.string = layoutNames[_botwLayout];
+    } else {
+        _swapLabel.string = _tap ? @"Tap" : _full ? @"3D" : @"2D";
+    }
+    [CATransaction commit];
+}
+- (void)nextLayout {   // 2D → 3D (→ Tap in handheld mode) → 2D: release every touch first (no key stays held), save, lay out again
+    int l = _tap ? 0 : _full ? (dm_opmode() == 0 ? 2 : 0) : 1;
+    [self reset];
+    if (_hasActionPad) {
+        _botwLayout = dm_botw_next_layout(_botwLayout);
+        _actionPad = _botwLayout == DM_BOTW_ACTION;
+        _tabletPad = _botwLayout != DM_BOTW_CLASSIC_3D;
+        [NSUserDefaults.standardUserDefaults setInteger:_botwLayout forKey:k_botw_layout_key];
+    } else {
+        _full = l == 1; _tap = l == 2;
+        [NSUserDefaults.standardUserDefaults setObject:@(l) forKey:k_layout_key];
+    }
+    [self applyLayout]; [self setNeedsLayout];
+}
+
+// ---- Layout (points; computed inside the safe area) ----
+- (CGRect)safe { return _preview ? self.bounds : UIEdgeInsetsInsetRect(self.bounds, self.safeAreaInsets); }
+- (CGRect)corner { UIEdgeInsets i = self.safeAreaInsets; i.left *= K_CORNER_IN; i.right *= K_CORNER_IN; return UIEdgeInsetsInsetRect(self.bounds, i); }   // the rectangle the bottom-corner controls use
+- (void)setTabletSize:(double)size lift:(double)lift {
+    if (size == _tabletSize && lift == _tabletLift) return;
+    _tabletSize = size;
+    _tabletLift = lift;
+    [self setNeedsLayout];
+}
+- (DmTabletMetrics)tabletMetrics:(CGRect)s {
+    return dm_tablet_pad_metrics(s.size.width, s.size.height, _tabletSize, _tabletLift);
+}
+- (CGFloat)u {
+    return _tabletPad ? [self tabletMetrics:self.safe].scale : MIN(self.bounds.size.height / 430.0, 1.3);
+}
+static CGPoint side(CGRect s, int right, CGFloat dx, CGFloat y) { return CGPointMake(right ? CGRectGetMaxX(s) - dx : CGRectGetMinX(s) + dx, y); }
+- (CGFloat)actionScale { CGRect s = self.safe; return dm_action_scale(s.size.width, s.size.height); }
+- (CGPoint)actionPoint:(BOOL)right x:(CGFloat)x y:(CGFloat)y {
+    CGRect s = self.safe; CGFloat scale = self.actionScale;
+    return side(s, right, x * scale, CGRectGetMidY(s) + y * scale);
+}
+- (CGPoint)actionLocal:(CGPoint)p right:(BOOL)right {
+    CGRect s = self.safe; CGFloat scale = self.actionScale;
+    if (scale <= 0) return CGPointMake(-1e6, -1e6);
+    return CGPointMake((right ? CGRectGetMaxX(s) - p.x : p.x - CGRectGetMinX(s)) / scale,
+                       (p.y - CGRectGetMidY(s)) / scale);
+}
+- (CGPoint)clampTabletStick:(CGPoint)p right:(BOOL)right {
+    if (_actionPad) {
+        CGPoint local = [self actionLocal:p right:right];
+        double x = local.x, y = local.y;
+        dm_action_stick_clamp(right, &x, &y);
+        return [self actionPoint:right x:x y:y];
+    }
+    CGPoint local = [self tabletLocal:p right:right];
+    double x = local.x, y = local.y;
+    dm_tablet_stick_clamp(&x, &y);
+    return [self tabletPoint:right x:x y:y];
+}
+- (CGPoint)tabletPoint:(BOOL)right x:(CGFloat)x y:(CGFloat)y {
+    CGRect s = self.safe;
+    DmTabletMetrics m = [self tabletMetrics:s];
+    return side(s, right, x * m.scale, CGRectGetMaxY(s) - dm_tablet_pad_y(m, y));
+}
+- (CGPoint)tabletLocal:(CGPoint)p right:(BOOL)right {
+    CGRect s = self.safe;
+    DmTabletMetrics m = [self tabletMetrics:s];
+    CGFloat x = right ? CGRectGetMaxX(s) - p.x : p.x - CGRectGetMinX(s);
+    return CGPointMake(x / m.scale, (CGRectGetMaxY(s) - p.y - m.centre) / m.scale);
+}
+- (CGPoint)faceCenter {
+    if (_tabletPad) return [self tabletPoint:YES x:DM_TABLET_FACE_X y:DM_TABLET_FACE_Y];
+    CGRect s = self.corner; CGFloat u = self.u; return side(s, 1, K_FACE_X * u, CGRectGetMaxY(s) - K_PAD_Y * u);
+}
+- (CGFloat)faceGap { return (_tabletPad ? DM_TABLET_FACE_GAP : K_FACE_GAP) * self.u; }
+- (CGFloat)faceR { return (_tabletPad ? DM_TABLET_FACE_R : K_FACE_R) * self.u; }
+- (CGPoint)baseFacePos:(int)b { CGPoint c = self.faceCenter; CGFloat g = self.faceGap;
+    switch (b) { case B_A: return CGPointMake(c.x + g, c.y); case B_B: return CGPointMake(c.x, c.y + g); case B_X: return CGPointMake(c.x, c.y - g); default: return CGPointMake(c.x - g, c.y); } }
+- (CGPoint)facePos:(int)b { return [self editableCenter:b fallback:[self baseFacePos:b] margin:self.faceR]; }
+- (CGPoint)editorTabletStick:(int)i {
+    CGPoint base = [self tabletPoint:i != 0 x:DM_TABLET_STICK_X y:DM_TABLET_STICK_Y];
+    return [self editableCenter:i ? E_RIGHT : E_LEFT fallback:base margin:DM_TABLET_STICK_R * self.u];
+}
+- (CGPoint)stickCentre:(int)i {
+    if (_actionPad) return _stick[i] ? _floatingCentre[i] : [self actionPoint:i != 0 x:dm_action_stick_x(i) y:0];
+    if (_tabletPad) return _stick[i] ? _floatingCentre[i] : [self editorTabletStick:i];
+    if (i) return _floatingCentre[i];
+    CGRect s = self.corner;
+    return side(s, 0, K_STICK_X * self.u, CGRectGetMaxY(s) - K_PAD_Y * self.u);
+}
+- (CGFloat)stickR:(int)i { return _actionPad ? DM_ACTION_STICK_R * self.actionScale : (_tabletPad ? DM_TABLET_STICK_R : i ? K_RSTICK_R : K_STICK_R) * self.u * [self controlScale:i ? E_RIGHT : E_LEFT]; }
+- (BOOL)inRightArea:(CGPoint)p { CGRect b = self.bounds; return p.x >= CGRectGetMaxX(b) - b.size.width * K_RSWIPE; }
+- (CGPoint)baseDpadCenter {
+    if (_tabletPad) return [self tabletPoint:NO x:DM_TABLET_FACE_X y:DM_TABLET_FACE_Y];
+    CGRect s = self.corner; CGFloat u = self.u; return side(s, 0, K_LOW_X * u, CGRectGetMaxY(s) - K_LOW_Y * u);
+}
+- (CGPoint)dpadCenter { return [self editableCenter:E_DPAD fallback:self.baseDpadCenter margin:self.tabletDpadRadius]; }
+- (CGFloat)tabletDpadRadius { return (_tabletPad ? DM_TABLET_FACE_GAP + DM_TABLET_FACE_R : K_DPAD_R) * self.u; }
+- (CGFloat)dpadR { return K_DPAD_R * self.u * [self controlScale:E_DPAD]; }
+static BOOL isDrop(int b) { return b == B_ZL || b == B_L || b == B_ZR || b == B_R; }
+static BOOL isClick(int b) { return b == B_LS || b == B_RS; }
+- (CGPoint)baseDropCenter:(int)b { CGRect s = self.safe; CGFloat u = self.u; BOOL z = b == B_ZL || b == B_ZR;
+    if (_tabletPad) return [self tabletPoint:b =

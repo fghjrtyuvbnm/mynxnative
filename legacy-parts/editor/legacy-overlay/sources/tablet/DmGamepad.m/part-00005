@@ -1,0 +1,139 @@
+0) {
+                CGPoint c = [self editorCenter:_editSelected];
+                _editOffset = CGPointMake(c.x - p.x, c.y - p.y);
+                _editFinger = finger;
+            }
+            [self setNeedsLayout];
+        }
+        return;
+    }
+    BOOL game = NO;
+    for (UITouch *t in ts) {
+        if (_padOff) { game |= [self gameBegin:t]; continue; }
+        CGPoint p = [t locationInView:self];
+        int idx = p.x >= CGRectGetMidX(self.safe);
+        CGPoint local = _actionPad ? [self actionLocal:p right:idx != 0] : CGPointZero;
+        int action = _actionPad ? dm_action_hit(idx, local.x, local.y) : -1;
+        if (action >= 0) { [_owner setObject:@(C_ACTION | (uint64_t)action << 8) forKey:t]; continue; }
+        int hit = (_tap || _actionPad) ? -1 : [self btnAt:p];
+        if (hit >= 0) { [_owner setObject:@(C_BTN | (uint64_t)hit << 8) forKey:t]; continue; }
+        if ([self inSwap:p]) { [_owner setObject:@(C_SWAP) forKey:t]; continue; }
+        if (_tap) { game |= [self gameBegin:t]; continue; }
+        // diamond, D-pad, left stick: take the one with the smallest distance / grab radius, if it is <= 1
+        CGFloat best = 1; int kind = C_NONE;
+        if (_actionPad) {
+            if (!_stick[idx] && dm_action_stick_contains(idx, local.x, local.y)) kind = C_STICK;
+        } else {
+            BOOL custom = [self editEntry:B_A].scale || [self editEntry:B_B].scale || [self editEntry:B_X].scale || [self editEntry:B_Y].scale;
+            CGFloat f = custom ? ([self faceAt:p] ? 0 : 2) : dist(p, self.faceCenter) / (self.faceGap + self.faceR * 1.6); if (f <= best) { best = f; kind = C_FACE; }
+            if (_tabletPad) {
+                if ([self dpadAt:p]) kind = C_DPAD;
+            } else if (_full) {
+                CGFloat d = dist(p, self.dpadCenter) / (self.dpadR * K_DPAD_GRAB);
+                if (d < best) { best = d; kind = C_DPAD; }
+            }
+            if (_tabletPad && kind == C_NONE && self.u > 0) {
+                CGPoint tablet = [self tabletLocal:p right:idx != 0];
+                for (int i = 0; i < 2; i++) {
+                    int control = i ? E_RIGHT : E_LEFT;
+                    BOOL customStick = [self editEntry:control].scale > 0;
+                    BOOL hit = customStick ? dist(p, [self editorTabletStick:i]) < [self stickR:i] * K_STICK_GRAB
+                                           : i == idx && dm_tablet_stick_contains(tablet.x, tablet.y);
+                    if (!_stick[i] && hit) { kind = C_STICK; idx = i; break; }
+                }
+            }
+        }
+        if (!_tabletPad && !_stick[0] && dist(p, [self stickCentre:0]) < best * [self stickR:0] * K_STICK_GRAB) { kind = C_STICK; idx = 0; }
+        if (!_tabletPad && kind == C_NONE && _full && !_stick[1] && [self inRightArea:p]) { kind = C_STICK; idx = 1; }
+        if (kind == C_FACE) { [_owner setObject:@(C_FACE) forKey:t]; [_faceOf setObject:@([self faceAt:p]) forKey:t]; }
+        else if (kind == C_DPAD) [_owner setObject:@(C_DPAD) forKey:t];
+        else if (kind == C_STICK) {
+            [_owner setObject:@(C_STICK | (uint64_t)idx << 8) forKey:t];
+            CGPoint centre = p;
+            if (_tabletPad && ![self editEntry:idx ? E_RIGHT : E_LEFT].scale) centre = [self clampTabletStick:p right:idx != 0];
+            _stickTouchOffset[idx] = CGPointMake(centre.x - p.x, centre.y - p.y);
+            _stick[idx] = t; _stickNow[idx] = _floatingCentre[idx] = centre;
+        }
+        else game |= [self gameBegin:t];
+    }
+    if (game) [self pushGame];
+    [self recompute];
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e {
+    if (_editBar) {
+        if (_editFinger && [ts containsObject:_editFinger] && _editPinch.state != UIGestureRecognizerStateChanged &&
+            _editPinch.state != UIGestureRecognizerStateBegan) {
+            CGPoint p = [_editFinger locationInView:self];
+            p = CGPointMake(p.x + _editOffset.x, p.y + _editOffset.y);
+            [self editPlace:p control:_editSelected scale:[self controlScale:_editSelected] snap:_editSnap];
+        }
+        return;
+    }
+    BOOL game = NO;
+    for (UITouch *t in ts) {
+        uint64_t v = [_owner objectForKey:t].unsignedLongLongValue; int c = (int)(v & 0xff); CGPoint p = [t locationInView:self];
+        if (c == C_FACE) [_faceOf setObject:@([self faceAt:p]) forKey:t];
+        else if (c == C_STICK) {
+            int i = (int)(v >> 8);
+            p.x += _stickTouchOffset[i].x; p.y += _stickTouchOffset[i].y;
+            _stickNow[i] = p;
+            if (i || _tabletPad) {
+                CGPoint centre = _floatingCentre[i];
+                CGFloat d = dist(p, centre), r = [self stickR:i];
+                if (d > r) {
+                    centre = CGPointMake(p.x - (p.x - centre.x) * r / d, p.y - (p.y - centre.y) * r / d);
+                    if (_tabletPad && self.u > 0 && ![self editEntry:i ? E_RIGHT : E_LEFT].scale) centre = [self clampTabletStick:centre right:i != 0];
+                    _floatingCentre[i] = centre;
+                }
+            }
+        }
+        else if (c == C_GAME) game = YES;
+    }
+    if (game) [self pushGame];
+    [self recompute];
+}
+- (void)endTouches:(NSSet<UITouch *> *)ts tapped:(BOOL)ended {
+    if (_editBar) {
+        if (_editFinger && [ts containsObject:_editFinger]) _editFinger = nil;
+        return;
+    }
+    BOOL swap = NO, game = NO;
+    for (UITouch *t in ts) {
+        uint64_t v = [_owner objectForKey:t].unsignedLongLongValue;
+        if (ended && (v & 0xff) == C_SWAP && [self inSwap:[t locationInView:self]]) swap = YES;   // layout button: counts only when released on the button
+        if (ended && (v & 0xff) == C_ACTION) {
+            int i = (int)(v >> 8);
+            if (i <= DM_ACTION_RUNE_MENU || i == DM_ACTION_LOCK) {
+                BOOL right = dm_action_buttons[i].right;
+                CGPoint local = [self actionLocal:[t locationInView:self] right:right];
+                if (dm_action_hit(right, local.x, local.y) == i) dm_action_toggle(&_actionInput, i);
+            }
+        }
+        if ((v & 0xff) == C_GAME && (v >> 8) < 16) { _game[v >> 8] = nil; game = YES; }
+        [_owner removeObjectForKey:t]; [_faceOf removeObjectForKey:t]; for (int i = 0; i < 2; i++) if (t == _stick[i]) _stick[i] = nil;
+    }
+    if (game) [self pushGame];
+    [self recompute];
+    if (swap) [self nextLayout];
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e { [self endTouches:ts tapped:YES]; }
+- (void)touchesCancelled:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e { [self endTouches:ts tapped:NO]; }
+- (void)reset { dm_action_clear(&_actionInput); [_owner removeAllObjects]; [_faceOf removeAllObjects]; _stick[0] = _stick[1] = nil; _editFinger = nil; for (int i = 0; i < 16; i++) _game[i] = nil; [self pushGame]; [self recompute]; }
+
+// ---- Shapes ----
+static CGPathRef circlePath(CGPoint c, CGFloat r) { return CGPathCreateWithEllipseInRect(CGRectMake(c.x - r, c.y - r, 2 * r, 2 * r), NULL); }
+static CGPathRef dropPath(CGPoint c, CGFloat r, CGFloat tipAngle, CGFloat round) {   // teardrop: circle + two tangents meeting at the tip, tip slightly rounded
+    CGFloat d = r * K_DROP_TIP, th = acos(r / d);
+    CGPoint tip = CGPointMake(c.x + d * cos(tipAngle), c.y + d * sin(tipAngle));
+    CGPoint p1 = CGPointMake(c.x + r * cos(tipAngle + th), c.y + r * sin(tipAngle + th)), p2 = CGPointMake(c.x + r * cos(tipAngle - th), c.y + r * sin(tipAngle - th));
+    CGMutablePathRef p = CGPathCreateMutable();
+    CGPathMoveToPoint(p, NULL, p2.x, p2.y);
+    CGPathAddArcToPoint(p, NULL, tip.x, tip.y, p1.x, p1.y, round);
+    CGPathAddArc(p, NULL, c.x, c.y, r, tipAngle + th, tipAngle - th + 2 * M_PI, false);
+    CGPathCloseSubpath(p); return p;
+}
+static CGPathRef armPath(CGPoint c, CGFloat R, CGFloat w, CGFloat in, CGFloat angle, CGFloat round) {   // one D-pad arm: an upward pentagon (tip toward the centre) rotated by angle around the centre
+    CGPoint v[5] = {{-w, -R}, {w, -R}, {w, -(in + w)}, {0, -in}, {-w, -(in + w)}};
+    CGFloat cs = cos(angle), sn = sin(angle);
+    for (int i = 0; i < 5; i++) v[i] = CGPointMake(c.x + v[i].x * cs - v[i].y * sn, c.y + v[i].x * sn + v[i].y * cs);
+    CGMutablePathRef p = CGPathCreateMutabl
