@@ -1,0 +1,132 @@
+.u; }
+- (CGFloat)faceR { return K_FACE_R * self.u; }
+- (CGFloat)faceHitR { return MAX(self.faceR * 1.25, _layout.separated ? 22 : 0); }
+- (CGPoint)facePos:(int)b { CGPoint c = self.faceCenter; CGFloat g = self.faceGap;
+    CGPoint base;
+    switch (b) { case B_A: base = CGPointMake(c.x + g, c.y); break; case B_B: base = CGPointMake(c.x, c.y + g); break;
+        case B_X: base = CGPointMake(c.x, c.y - g); break; default: base = CGPointMake(c.x - g, c.y); break; }
+    return [self editableCenter:b fallback:base margin:self.faceR];
+}
+- (CGPoint)baseStickHome {
+    if (self.portraitControls) {
+        CGPoint p = [self portraitThumbCenter:NO];
+        if (_full) p.x -= self.dpadR + 6 * self.u;
+        return p;
+    }
+    CGRect s = self.corner;
+    return side(s, 0, K_STICK_X * self.u, CGRectGetMaxY(s) - K_PAD_Y * self.u);
+}
+- (CGPoint)stickHome { return [self editableCenter:E_LEFT fallback:self.baseStickHome margin:K_STICK_R * self.u]; }
+- (CGPoint)stickCentre:(int)i { return i ? ([self showsRightStick] ? self.rightStickHome : _rCentre) : self.stickHome; }
+- (CGFloat)stickR:(int)i { return (i ? K_RSTICK_R : K_STICK_R) * self.u * [self controlScale:i ? E_RIGHT : E_LEFT]; }
+- (BOOL)inRightArea:(CGPoint)p { CGRect b = _layout.controls; return p.x >= CGRectGetMaxX(b) - b.size.width * K_RSWIPE; }
+- (CGPoint)baseDpadCenter {
+    if (self.portraitControls) {
+        CGPoint p = [self portraitThumbCenter:NO];
+        p.x += [self stickR:0] + 6 * self.u;
+        return p;
+    }
+    CGRect s = self.corner; CGFloat u = self.u;
+    return side(s, 0, K_LOW_X * u, CGRectGetMaxY(s) - K_LOW_Y * u);
+}
+- (CGPoint)dpadCenter { return [self editableCenter:E_DPAD fallback:self.baseDpadCenter margin:K_DPAD_R * self.u]; }
+- (CGFloat)dpadR { return K_DPAD_R * self.u * [self controlScale:E_DPAD]; }
+static BOOL isDrop(int b) { return b == B_ZL || b == B_L || b == B_ZR || b == B_R; }
+static BOOL isClick(int b) { return b == B_LS || b == B_RS; }
+- (CGPoint)dropCenter:(int)b { CGRect s = self.safe; CGFloat u = self.u; BOOL z = b == B_ZL || b == B_ZR;
+    CGFloat edge = _layout.separated ? 22 : 0;
+    CGPoint base = side(s, b == B_ZR || b == B_R, MAX((z ? K_ZL_X : K_L_X) * u, edge), CGRectGetMinY(s) + MAX((z ? K_ZL_Y : K_L_Y) * u, edge));
+    return [self editableCenter:b fallback:base margin:[self dropR:b] * K_DROP_TIP]; }
+- (CGFloat)dropR:(int)b { return (b == B_ZL || b == B_ZR ? K_ZL_R : K_L_R) * self.u; }
+- (CGPoint)clickCenter:(int)b { CGRect s = self.safe; CGFloat u = self.u; CGFloat edge = _layout.separated ? 22 : 0;
+    CGPoint base = side(s, b == B_RS, MAX(K_CLICK_X * u, edge), CGRectGetMinY(s) + MAX(K_ZL_Y * u, edge));
+    return [self editableCenter:b fallback:base margin:K_CLICK_R * u]; }
+- (CGFloat)clickR { return K_CLICK_R * self.u; }
+- (CGRect)pillRect:(int)b { CGRect s = self.safe; CGFloat u = self.u, w = K_PILL_W * u, h = K_PILL_H * u;
+    CGPoint c = CGPointMake(CGRectGetMidX(s) + (b == B_PLUS ? K_PILL_DX : -K_PILL_DX) * u, CGRectGetMinY(s) + MAX(K_PILL_Y * u, _layout.separated ? 14 : 0));   // − on the left, + on the right
+    c = [self editableCenter:b fallback:c margin:MAX(w, h) / 2];
+    CGFloat scale = [self controlScale:b]; w *= scale; h *= scale;
+    return CGRectMake(c.x - w / 2, c.y - h / 2, w, h); }
+- (CGPoint)menuCenter { CGRect s = self.safe; return CGPointMake(CGRectGetMidX(s), CGRectGetMinY(s) + MAX(K_PILL_Y * self.u, _layout.separated ? 14 : 0)); }
+
+static CGFloat dist(CGPoint a, CGPoint b) { return hypot(a.x - b.x, a.y - b.y); }
+#include "PadEditorMethods.inc"
+- (BOOL)hasCustomFace {
+    return [self editEntry:B_A].scale || [self editEntry:B_B].scale || [self editEntry:B_X].scale || [self editEntry:B_Y].scale;
+}
+- (BOOL)rightStickAt:(CGPoint)p {
+    return [self showsRightStick] ? dist(p, self.rightStickHome) <= [self stickR:1] * K_STICK_GRAB : [self inRightArea:p];
+}
+- (CGFloat)buttonDistance:(int)b point:(CGPoint)p {
+    CGFloat u = self.u;
+    if (isDrop(b)) return dist(p, [self dropCenter:b]) / MAX([self dropR:b] * [self controlScale:b] * 1.35, _layout.separated ? 22 : 0);
+    if (isClick(b)) return dist(p, [self clickCenter:b]) / MAX(K_CLICK_R * u * [self controlScale:b] * 1.35, _layout.separated ? 22 : 0);
+    CGRect r = CGRectInset([self pillRect:b], -8 * u, -8 * u);
+    if (!_layout.separated && !CGRectContainsPoint(r, p)) return CGFLOAT_MAX;
+    CGFloat w = MAX(r.size.width, _layout.separated ? 28 : 0), h = MAX(r.size.height, _layout.separated ? 28 : 0);
+    return MAX(fabs(p.x - CGRectGetMidX(r)) / (w / 2), fabs(p.y - CGRectGetMidY(r)) / (h / 2));
+}
+- (int)btnAt:(CGPoint)p {   // Locked at touch-down; nearest normalized target wins overlapping separated-layout hits.
+    int best = -1; CGFloat distance = 1;
+    for (int i = 0; i < (int)(sizeof k_btns / sizeof *k_btns); i++) { int b = k_btns[i];
+        if (fullOnly(b) && !_full) continue;
+        CGFloat d = [self buttonDistance:b point:p];
+        if (d <= 1 && (best < 0 || d < distance)) {
+            best = b; distance = d;
+            if (!_layout.separated) return b;
+        }
+    }
+    return best;
+}
+- (CGFloat)menuDistance:(CGPoint)p { return dist(p, self.menuCenter) / MAX(K_MENU_R * self.u * 1.6, 22); }
+- (BOOL)menuTakes:(CGPoint)p {   // the menu button takes a touch in its hit circle unless a locked key's target is nearer (the drawn keys are hidden in Tap and with a controller)
+    CGFloat d = [self menuDistance:p]; if (d > 1) return NO;
+    if (_tap || _padOff || (_layout.separated && !CGRectContainsPoint(_layout.controls, p))) return YES;
+    int hit = [self btnAt:p];
+    return hit < 0 || d < [self buttonDistance:hit point:p];
+}
+- (uint64_t)faceAt:(CGPoint)p {   // keys under the finger in the diamond (between two keys both count)
+    uint64_t m = 0; CGFloat r = self.faceHitR;
+    for (int b = B_A; b <= B_Y; b++) if (dist(p, [self facePos:b]) <= r * [self controlScale:b]) m |= 1ull << b;
+    return m;
+}
+- (uint64_t)dpadAt:(CGPoint)p {   // 8 directions: 45° each, diagonals press two keys; a small centre circle counts as none
+    CGPoint c = self.dpadCenter; CGFloat dx = p.x - c.x, dy = p.y - c.y;
+    if (hypot(dx, dy) < self.dpadR * 0.25) return 0;
+    double a = atan2(-dy, dx) * 180 / M_PI; uint64_t m = 0;
+    if (a > -67.5 && a < 67.5) m |= 1ull << B_RIGHT;
+    if (a > 22.5 && a < 157.5) m |= 1ull << B_UP;
+    if (a > 112.5 || a < -112.5) m |= 1ull << B_LEFT;
+    if (a < -22.5 && a > -157.5) m |= 1ull << B_DOWN;
+    return m;
+}
+- (CGPoint)knobOffset:(int)i {   // knob offset from the stick centre (clamped to the stick radius)
+    if (!_stick[i]) return CGPointZero;
+    CGPoint h = [self stickCentre:i]; CGFloat dx = _stickNow[i].x - h.x, dy = _stickNow[i].y - h.y, d = hypot(dx, dy), R = [self stickR:i];
+    if (d > R) { dx *= R / d; dy *= R / d; }
+    return CGPointMake(dx, dy);
+}
+
+// ---- Touch ----
+- (void)recompute {
+    uint64_t face = 0; for (UITouch *t in _faceOf) face |= [_faceOf objectForKey:t].unsignedLongLongValue;
+    uint64_t btn = 0, dpad = 0;
+    for (UITouch *t in _owner) { uint64_t v = [_owner objectForKey:t].unsignedLongLongValue; int c = (int)(v & 0xff);
+        if (c == C_BTN) btn |= 1ull << (v >> 8);
+        else if (c == C_DPAD) dpad |= [self dpadAt:[t locationInView:self]]; }
+    int32_t ax[4] = {0};
+    for (int i = 0; i < 2; i++) {
+        CGPoint o = [self knobOffset:i]; CGFloat R = [self stickR:i], d = hypot(o.x, o.y), dz = R * K_DEAD;
+        if (d <= dz) continue;
+        CGFloat m = fmin((d - dz) / (R * K_FULL - dz), 1) / d;   // outside the dead zone: 0 rising to full at the full-tilt radius
+        ax[i * 2] = (int32_t)lrint(o.x * m * 32767); ax[i * 2 + 1] = (int32_t)lrint(-o.y * m * 32767);   // host: up is positive; rounded so full tilt is exactly 32767
+    }
+    BOOL changed = face != _faceBits || dpad != _dpadBits || btn != _btnBits;
+    uint64_t pressed = (face | dpad | btn) & ~(_faceBits | _dpadBits | _btnBits);
+    unsigned gripping = (_stick[0] ? 1u : 0) | (_stick[1] ? 2u : 0);
+    if (pressed || (gripping & ~_hapticSticks)) {
+        [_touchFeedback impactOccurredWithIntensity:0.6]; [_touchFeedback prepare];
+    }
+    _hapticSticks = gripping;
+    _faceBits = face; _dpadBits = dpad; _btnBits = btn;
+    pthread_mutex_lock
