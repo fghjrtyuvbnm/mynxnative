@@ -79,6 +79,11 @@ if cfg["runtime"]=="legacy":
     sys.path.insert(0,str(config_root.parent/"scripts/resonance_cache"))
     from apply_runtime import apply
     apply(repo,source=cfg["source"])
+    if key=="resonance":
+        settings=repo/"dm/games/settings.tsv"
+        rows=settings.read_text().splitlines()
+        target,=[line for line in rows if line.startswith("DM_PHONE_MOTION\t") and line.endswith("\tlevel=basic")]
+        settings.write_text("\n".join(line.removesuffix("\tlevel=basic") if line==target else line for line in rows)+"\n")
     sys.path[:0]=[str(repo/d) for d in ("dm/games","dm/tools","scripts")]
     import game, profile_guess, build_ipa_from_nsp
     os.environ.update(env)
