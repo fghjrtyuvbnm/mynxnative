@@ -1,0 +1,9 @@
+    "SYMROOT="+str(derived/"Build/Products"),"OBJROOT="+str(derived/"Build/Intermediates.noindex"),"build",env=env)
+app=derived/"Build/Products/Release-iphoneos/DmIOS.app"
+exe=app/old["CFBundleExecutable"]
+binary=exe.read_bytes()
+assert b"DmPadEdit.1.2D" in binary and b"DmPadEdit.1.3D" in binary and b"editResizeAll:" in binary
+if cfg["gpu_cleanup"]:assert b"com.apple.gpuarchiver" in binary
+assert plistlib.loads((app/"Info.plist").read_bytes())["DTSDKName"]=="iphoneos27.2"
+shutil.copyfile(exe,output)
+
