@@ -95,6 +95,12 @@
 }
 
 - (void)editPinched:(UIPinchGestureRecognizer *)pinch {
+    if ((pinch.state == UIGestureRecognizerStateEnded || pinch.state == UIGestureRecognizerStateCancelled) &&
+        _editFinger && _editSelected >= 0) {
+        CGPoint point = [_editFinger locationInView:self];
+        CGPoint center = [self editorCenter:_editSelected];
+        _editOffset = CGPointMake(center.x - point.x, center.y - point.y);
+    }
     if (pinch.state == UIGestureRecognizerStateBegan && _editSelected < 0)
         _editSelected = [self editorHit:[pinch locationInView:self]];
     if (pinch.state != UIGestureRecognizerStateBegan && pinch.state != UIGestureRecognizerStateChanged) return;
@@ -162,7 +168,8 @@
     if (!_editBar) { _editGuide.hidden = YES; return; }
     CGRect s = self.safe;
     CGFloat width = MIN(480, MAX(0, s.size.width - 12));
-    _editBar.frame = CGRectMake(CGRectGetMidX(s) - width / 2, CGRectGetMinY(s) + 4, width, 44);
+    // Keep the original Plus and Minus controls above the editor buttons.
+    _editBar.frame = CGRectMake(CGRectGetMidX(s) - width / 2, CGRectGetMinY(s) + MIN(56, s.size.height / 4), width, 44);
     if (!_editGuide) {
         _editGuide = [CAShapeLayer layer];
         _editGuide.fillColor = nil;

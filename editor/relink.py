@@ -27,11 +27,14 @@ profile = repo / "dm/games" / title
 patch = work / "patched_v262144"
 assert "# BUILD_ID\t"+identity["main_build"] in (patch/"main.fixups.tsv").read_text()
 extract = work / "extract/v262144"
+if not (extract / "RomFS").is_dir():
+    extract = work / "extract/merged"
+assert (extract/"RomFS/Unicorn.CPK").is_file() and (extract/"icon.jpg").is_file()
 for name in ("c1_full.tsv","cb_extent.tsv"):
     shutil.copyfile(link/name,profile/name)
 stage = work / "ipa"
 derived = work / "derived"
-env = dict(os.environ, GAME=title, DM_GAME=title, W=str(stage), PATCHED=str(patch),
+env = dict(os.environ, GAME=title, DM_GAME=title, DM_ROOT=str(work), W=str(stage), PATCHED=str(patch),
     ROMFS=str(extract/"RomFS"), MSL_IOS=str(link/"msl"), FONT_PY=sys.executable,
     GFXAPI="nvn", DM_ENTITLEMENTS="", DM_PSO_GPUS="none", DM_COPY_ROMFS="NO", AOC="",
     DM_APP_VERSION=old["CFBundleShortVersionString"], DM_BUNDLE_ID=old["CFBundleIdentifier"],
