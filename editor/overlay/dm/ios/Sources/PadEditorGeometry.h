@@ -7,6 +7,11 @@ static inline double dm_pad_edit_clamp(double value, double low, double high) {
     return fmin(fmax(value, low), high);
 }
 
+// Use the same factor for every control, even when one is already near a limit.
+static inline double dm_pad_edit_group_factor(double requested, double smallest, double largest) {
+    return dm_pad_edit_clamp(requested, 0.5 / smallest, 1.8 / largest);
+}
+
 static inline int dm_pad_edit_valid(DmPadEditEntry entry) {
     return isfinite(entry.x) && isfinite(entry.y) && isfinite(entry.scale) &&
            entry.x >= 0 && entry.x <= 1 && entry.y >= 0 && entry.y <= 1 &&

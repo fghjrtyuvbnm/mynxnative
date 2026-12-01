@@ -66,12 +66,16 @@
     return CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));
 }
 
+- (BOOL)canEditControl:(int)control {
+    if (control >= B_LEFT && control < B_N) return NO; // D-pad arms move together
+    return _full || (control != E_DPAD && control != E_RIGHT && control != B_LS && control != B_RS);
+}
+
 - (int)editorHit:(CGPoint)point {
     int result = -1;
     CGFloat best = CGFLOAT_MAX;
     for (int i = 0; i <= E_RIGHT; i++) {
-        if (i >= B_LEFT && i < B_N) continue; // move the four D-pad arms together
-        if (!_full && (i == E_DPAD || i == E_RIGHT || i == B_LS || i == B_RS)) continue;
+        if (![self canEditControl:i]) continue;
         CGFloat d = dist(point, [self editorCenter:i]);
         CGFloat r = [self editorBaseRadius:i] * [self controlScale:i];
         if (d <= MAX(22, r) && d < best) { best = d; result = i; }
@@ -92,6 +96,22 @@
 
 - (void)editResize:(CGFloat)scale {
     if (_editSelected >= 0) [self editPlace:[self editorCenter:_editSelected] control:_editSelected scale:scale snap:NO];
+}
+
+- (void)editResizeAll:(CGFloat)factor {
+    CGFloat smallest = CGFLOAT_MAX, largest = 0;
+    for (int i = 0; i <= E_RIGHT; i++) {
+        if (![self canEditControl:i]) continue;
+        CGFloat scale = [self controlScale:i];
+        smallest = MIN(smallest, scale);
+        largest = MAX(largest, scale);
+    }
+    factor = dm_pad_edit_group_factor(factor, smallest, largest);
+    if (factor == 1) return;
+    for (int i = 0; i <= E_RIGHT; i++) {
+        if (![self canEditControl:i]) continue;
+        [self editPlace:[self editorCenter:i] control:i scale:[self controlScale:i] * factor snap:NO];
+    }
 }
 
 - (void)editPinched:(UIPinchGestureRecognizer *)pinch {
@@ -146,7 +166,7 @@
     for (NSUInteger i = 0; i < titles.count; i++) {
         UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
         [button setTitle:titles[i] forState:UIControlStateNormal];
-        button.accessibilityLabel = i == 0 ? @"Shrink selected control" : i == 1 ? @"Enlarge selected control" : titles[i];
+        button.accessibilityLabel = i == 0 ? @"Shrink controls" : i == 1 ? @"Enlarge controls" : titles[i];
         if (i == 2) button.accessibilityValue = _editSnap ? @"On" : @"Off";
         __weak UIButton *weakButton = button;
         [button addAction:[UIAction actionWithHandler:^(UIAction *action) {
@@ -201,7 +221,9 @@
 
 - (void)editButton:(NSUInteger)button sender:(UIButton *)sender {
     if (button <= 1) {
-        [self editResize:[self controlScale:_editSelected] * (button == 0 ? 0.9 : 1.1)];
+        CGFloat factor = button == 0 ? 0.9 : 1.1;
+        if (_editSelected >= 0) [self editResize:[self controlScale:_editSelected] * factor];
+        else [self editResizeAll:factor];
     } else if (button == 2) {
         _editSnap = !_editSnap;
         sender.accessibilityValue = _editSnap ? @"On" : @"Off";

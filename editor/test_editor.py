@@ -11,4 +11,7 @@ assert begin.index("if (_editBar)") < begin.index("[self gameBegin:t]")
 assert "[self editableCenter:" in pad and "[self controlScale:" in pad
 assert "DmPadEdit.1." in pad
 assert "didConnect" not in menu
+editor = (root / "PadEditorMethods.inc").read_text(encoding="utf-8")
+handler = editor.split("- (void)editButton:", 1)[1]
+assert "else [self editResizeAll:factor];" in handler, "With no selection, the zoom buttons must resize the whole layout"
 print("Editor menu, touch isolation and shared geometry are wired")
