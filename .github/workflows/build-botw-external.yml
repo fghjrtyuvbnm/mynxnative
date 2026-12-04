@@ -15,6 +15,7 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       HOMEBREW_NO_AUTO_UPDATE: '1'
+      DM_ALLOW_OTHER_METAL: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -40,7 +41,7 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = arm64
           cp -R build-config/rpg-overlay/. .
-          xcrun swiftc -frontend -parse dm/ios/Sources/Launcher.swift dm/ios/Sources/ExternalGameData.swift dm/ios/Sources/GameDataCore.swift dm/ios/Sources/ShaderCache.swift
+          xcrun swiftc -frontend -parse dm/ios/Sources/Launcher.swift dm/ios/Sources/ExternalGameData.swift dm/ios/Sources/GameDataCore.swift dm/ios/Sources/ShaderCache.swift dm/ios/Sources/GameMenu.swift
           brew install xcodegen zstd glslang
           if ! xcrun -sdk iphoneos metal --version; then xcodebuild -downloadComponent MetalToolchain; fi
           python -m pip install lz4 "capstone>=5,<6" fonttools cryptography requests

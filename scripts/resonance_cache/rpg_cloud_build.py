@@ -93,7 +93,9 @@ def main(repo, archive, work, out):
         defaults={r['env']:r['default'] for r in json.loads(z.read(app+'dm/launcher.json'))['settings']}
         assert defaults['DM_LANG']=='zh-Hans' and defaults['DM_FPS_TARGET']=='30'
         assert b'SORA allocator' in z.read(app+'dm/main.cuts.tsv')
-        assert b'Choose data folder' in z.read(app+'DmIOS')
+        binary=z.read(app+'DmIOS')
+        assert b'Choose data folder' in binary
+        assert b'Edit virtual controls' in binary and b'DmPadEdit.1.3D' in binary
     # No build intermediates are needed after the unsigned app and compact pack exist.
     # Large shader caches plus a second plaintext tar exhausted the hosted disk before.
     for temporary in (work/'shader',derived):
