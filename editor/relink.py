@@ -43,6 +43,18 @@ if title == "01007EF00011E000":
 patch = work / ("patched_"+config["version"])
 fixups=patch/"main.fixups.tsv"
 notes=fixups.read_text()
+if title == "01001F5010DFA000":
+    import hashlib
+    recipe = json.loads((work.parent / "arceus-delta.json").read_bytes())
+    guest = patch / "main.patched.bin"
+    executable = bytearray(guest.read_bytes())
+    assert hashlib.sha256(executable).hexdigest() == recipe["original"]
+    assert [r[0] for r in recipe["edits"]] == [0x1a5aea4, 0x1e916b8]
+    for offset, before, after in recipe["edits"]:
+        assert executable[offset:offset+16] == bytes.fromhex(before)
+        executable[offset:offset+16] = bytes.fromhex(after)
+    assert hashlib.sha256(executable).hexdigest() == recipe["expected"]
+    guest.write_bytes(executable)
 assert "# BUILD_ID\t"+identity["main_build"] in notes
 if title == "01007EF00011E000" and "# SCREEN_ASPECT\t" not in notes:
     assert identity["main_build"] == "cd57b23fa4bbad65803d9788c01821ee"
