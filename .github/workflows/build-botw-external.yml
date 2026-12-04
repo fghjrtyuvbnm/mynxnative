@@ -66,6 +66,34 @@ jobs:
           PY
       - name: Compile shaders and unsigned IPA
         run: python -u build-config/scripts/resonance_cache/rpg_cloud_build.py "$GITHUB_WORKSPACE" "$RUNNER_TEMP/input.tar.xz" "$RUNNER_TEMP/game" "$RUNNER_TEMP/output"
+      - name: Preserve compiled shaders if native linking fails
+        if: failure()
+        env:
+          BUILD_CIPHER_KEY: ${{ secrets.BUILD_CIPHER_KEY }}
+        run: |
+          python - <<'PY'
+          import os,sys,tarfile
+          from pathlib import Path
+          sys.path.insert(0,'build-config/scripts')
+          from ipa_crypto import transform
+          temp=Path(os.environ['RUNNER_TEMP'])
+          output=temp/'output'
+          if (output/'shaders.pack').is_file() and (output/'game-data.json').is_file():
+              g=Path('dm/games/01001E9023920000')
+              with tarfile.open(temp/'compiled-shaders.tar','w') as archive:
+                  for n in ('game-data.json','shaders.pack'): archive.add(output/n,n)
+                  for n in ('c1_full.tsv','cb_extent.tsv'):
+                      if (g/n).is_file(): archive.add(g/n,n)
+              transform(temp/'compiled-shaders.tar',temp/'compiled-shaders.enc',bytes.fromhex(os.environ['BUILD_CIPHER_KEY']))
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: trails-encrypted-shader-checkpoint
+          path: ${{ runner.temp }}/compiled-shaders.enc
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: ignore
       - name: Encrypt diagnostics
         if: always()
         env:
