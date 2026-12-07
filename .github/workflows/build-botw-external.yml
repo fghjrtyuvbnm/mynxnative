@@ -1,15 +1,15 @@
-name: Add the iOS virtual controls editor
+name: Fix virtual amiibo in Breath of the Wild 1.9.0
 on:
   workflow_dispatch:
     inputs:
       game:
         type: choice
         required: true
-        options: [botw, arceus]
+        options: [botw]
 permissions:
   contents: read
 concurrency:
-  group: current-pad-editor-${{ inputs.game }}
+  group: botw-amiibo-fix-${{ inputs.game }}
   cancel-in-progress: false
 jobs:
   build:
@@ -51,6 +51,7 @@ jobs:
           fi
           target=dm/ios/Sources
           python build-config/editor/test_editor.py "$target"
+          make -C dm/host/tests GAME=01007EF00011E000 nfc
           xcrun clang -std=c11 -Wall -Wextra -Werror -I "$target" build-config/editor/test_geometry.c -o "$RUNNER_TEMP/pad-test"
           "$RUNNER_TEMP/pad-test"
           xcrun swiftc "$target/GameDataCore.swift" "$target/ShaderCache.swift" build-config/editor/ShaderCacheTests.swift -o "$RUNNER_TEMP/data-tests"
