@@ -81,7 +81,7 @@ def main(repo, archive, work, out):
     build.decode_ue_shaders(repo,{version:ex},version,patched,work,env,logs,g)
     shader=work/'shader'
     pkey=build.split_shaders(sys.executable,repo,[ex/'RomFS'],[ex/'ExeFS/main'],shader/'pkg',env,logs,g,
-                            dlc_roms=list((work/'aoc').glob('*')))
+                            dlc_roms=list((work/'aoc').glob('*')),write_tables=True)
     ios=build.build_shaders(Path(sys.executable),repo,shader,xlate,env,logs,g,pkey,pull=True)
     build_log=(logs/'dmsh_build.log').read_text(errors='replace')
     count=re.search(r'shaders (\d+): ok (\d+)',build_log)
