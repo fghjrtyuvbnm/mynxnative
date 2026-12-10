@@ -64,6 +64,37 @@ jobs:
           PY
       - name: Compile shaders and unsigned IPA
         run: python -u build-config/scripts/resonance_cache/rpg_cloud_build.py "$GITHUB_WORKSPACE" "$RUNNER_TEMP/input.tar.xz" "$RUNNER_TEMP/game" "$RUNNER_TEMP/output"
+      - name: Preserve completed shader libraries if the IPA stage fails
+        if: failure()
+        env:
+          BUILD_CIPHER_KEY: ${{ secrets.BUILD_CIPHER_KEY }}
+        run: |
+          python - <<'PY'
+          import os, sys, tarfile
+          from pathlib import Path
+          sys.path.insert(0,'build-config/scripts')
+          from ipa_crypto import transform
+          t=Path(os.environ['RUNNER_TEMP'])
+          source=t/'game'/'shader'/'ios'
+          choices=sorted(source.glob('b-*.img'))
+          if choices:
+              pack=t/'shader-checkpoint.tar'
+              with tarfile.open(pack,'w') as archive:
+                  for path in choices:
+                      archive.add(path,'ios/'+path.name)
+                  for path in sorted((t/'game'/'shader').glob('*.tsv')):
+                      archive.add(path,path.name)
+              transform(pack,t/'shader-checkpoint.enc',bytes.fromhex(os.environ['BUILD_CIPHER_KEY']))
+              pack.unlink()
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: witcher-encrypted-shader-checkpoint
+          path: ${{ runner.temp }}/shader-checkpoint.enc
+          if-no-files-found: ignore
+          retention-days: 2
+          compression-level: 0
       - name: Encrypt diagnostics
         if: always()
         env:

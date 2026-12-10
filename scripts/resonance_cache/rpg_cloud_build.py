@@ -74,7 +74,11 @@ def main(repo, archive, work, out):
                 DMExternalDataIdentity=manifest['identity'],DMExternalRomFSMarker=state['marker'],
                 DMShaderCacheManifest=hashlib.sha256(raw).hexdigest(),LSSupportsOpeningDocumentsInPlace=True,UIFileSharingEnabled=True)
     plist.write_bytes(plistlib.dumps(info))
-    run('xcodebuild','-project',project/'DmIOS.xcodeproj','-scheme',display+' ('+title+')',
+    project_file=project/'DmIOS.xcodeproj'
+    schemes=sorted((project_file/'xcshareddata/xcschemes').glob('*.xcscheme'))
+    assert len(schemes)==1, schemes
+    print('Generated Xcode scheme:', schemes[0].stem, flush=True)
+    run('xcodebuild','-project',project_file,'-scheme',schemes[0].stem,
         '-configuration','Release','-destination','generic/platform=iOS','-derivedDataPath',derived,
         'CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY=','DM_COPY_GAME_RESOURCES=NO',
         'DM_XCODE_OUTPUT_ROOT='+str(derived),'SYMROOT='+str(derived/'Build/Products'),
