@@ -1,4 +1,4 @@
-name: Fix virtual amiibo in Breath of the Wild 1.9.0
+name: Fix model memory in Breath of the Wild 1.9.0
 on:
   workflow_dispatch:
     inputs:
@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: botw-amiibo-fix-${{ inputs.game }}
+  group: botw-model-fix-${{ inputs.game }}
   cancel-in-progress: false
 jobs:
   build:

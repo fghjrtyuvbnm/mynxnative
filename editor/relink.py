@@ -16,6 +16,8 @@ repo, original, metadata, work, output = [Path(v).resolve() for v in sys.argv[1:
 work.mkdir()
 with tarfile.open(original) as archive:
     archive.extractall(work, filter="data")
+from apply_model_fix import patch_model
+patch_model(work/"patched_v1114112", Path(__file__).with_name("model-recipe.json"))
 with tarfile.open(metadata) as archive:
     archive.extractall(work / "link", filter="data")
 link = work / "link"

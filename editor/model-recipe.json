@@ -1,0 +1,11 @@
+{
+  "build": "cd57b23fa4bbad65803d9788c01821ee",
+  "offset": 16451640,
+  "old": "01f57e92",
+  "new": "fcd33d14",
+  "stub_at": 32659496,
+  "stub": "01f57e9228fc3f9108cd749249f2ffb0294945f9290140f9090100b42a014239ca000037293d40f929fd3f9129cd74921f0109eb0181899af72bc217",
+  "description": "gsys::ModelResource::create: round one-shot command pool request to pool size to avoid unused GPUMemMgr free-list metadata",
+  "preimage": "f0ed07bf7e86ed0253abf6e5eba058f2a470e8dcfd4132639b48583210269b0f",
+  "postimage": "1e06c453d66bd0ebea506c58fe28014f44a70c4f95f904bf2de78bc00ceba725"
+}
