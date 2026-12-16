@@ -1,5 +1,6 @@
 """Verify and normalize encrypted captured modules and shaders for the selected profile."""
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -85,6 +86,7 @@ try:
  old=shader_source.decode("utf-8")
 except UnicodeDecodeError:
  old=shader_source.decode("cp936")
+os.environ.update(DM_GAME=title,GAME=title)
 remap(dest/"shader",old,current)
 if (profile/"pso_pairs.tsv").is_file():
  shutil.copyfile(profile/"pso_pairs.tsv",dest/"shader/pso_pairs.tsv")
@@ -122,3 +124,4 @@ with tarfile.open(output,"w:xz",preset=1) as archive:
  for p in dest.iterdir():
   archive.add(p,p.name)
 print("Authenticated shader captures and game module identity verified for",game,flush=True)
+
