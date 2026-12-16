@@ -17,16 +17,14 @@ game,title,version=(state[name] for name in ("key","title","version"))
 profile=repo/"dm/games"/title
 dest.mkdir()
 snapshots={
- "three-houses":"5fc927d5ed2d4ba0c950a69bf27578ddd5714945",
- "triangle":"5fc927d5ed2d4ba0c950a69bf27578ddd5714945",
- "trails":"0d9d84b03324",
- "nier":"d099b6b0c31e",
+ "pentiment":"80f27491457d507be5bbe5a1be8da3a9fb2ddd19",
+ "disco":"54fa3f886de7753a68f3084b7ecc4b71aaca6a5b",
 }
 shader_source=None
 captured_tables={}
 patched=dest/("patched_"+version)
 ex=dest/"extract"/version
-slots={"triangle":("original","current")}
+slots={}
 for slot in slots.get(game,("original",)):
  with tarfile.open(temp/(slot+".tar.xz")) as tar:
   for member in tar:
@@ -122,5 +120,6 @@ with tarfile.open(output,"w:xz",preset=1) as archive:
  for p in dest.iterdir():
   archive.add(p,p.name)
 print("Authenticated shader captures and game module identity verified for",game,flush=True)
+
 
 

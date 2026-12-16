@@ -5,11 +5,11 @@ on:
       game:
         type: choice
         required: true
-        options: [three-houses, triangle, trails, nier]
+        options: [pentiment, disco]
 permissions:
   contents: read
 concurrency:
-  group: full-rebuild-rpg-20261216-${{ inputs.game }}
+  group: full-rebuild-pentiment-disco-20261216-${{ inputs.game }}
   cancel-in-progress: false
 jobs:
   build:
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: seedds/nxnative
-          ref: a9190a7924b93c7f332f2051bfe33bd1137dcb27
+          ref: 9a4d682b23f683c9d6a2090cff1f5b9a14653960
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -52,8 +52,7 @@ jobs:
           src=build-config/rebuild
           cp -R "$src/overlay/botw/." .
           case "$BUILD_GAME" in
-            three-houses|triangle) cp -R "$src/overlay/editor/." . ;;
-            trails|nier) cp -R "$src/overlay/$BUILD_GAME/." . ;;
+            pentiment|disco) cp -R "$src/overlay/$BUILD_GAME/." . ;;
           esac
           python "$src/merge_settings.py" "$src"
           dir=dm/ios/Sources
@@ -88,6 +87,7 @@ jobs:
           if-no-files-found: ignore
           compression-level: 0
           retention-days: 3
+
 
 
 
