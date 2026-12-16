@@ -5,11 +5,11 @@ on:
       game:
         type: choice
         required: true
-        options: [botw, arceus, octopath, witcher, sentinels, unicorn]
+        options: [three-houses, triangle, trails, nier]
 permissions:
   contents: read
 concurrency:
-  group: full-rebuild-20261216-${{ inputs.game }}
+  group: full-rebuild-rpg-20261216-${{ inputs.game }}
   cancel-in-progress: false
 jobs:
   build:
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: seedds/nxnative
-          ref: 9a1915dcbf8cd9492c1191c3e0d4627e214009a8
+          ref: a9190a7924b93c7f332f2051bfe33bd1137dcb27
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -52,7 +52,8 @@ jobs:
           src=build-config/rebuild
           cp -R "$src/overlay/botw/." .
           case "$BUILD_GAME" in
-            octopath|sentinels|unicorn) cp -R "$src/overlay/editor/." . ;;
+            three-houses|triangle) cp -R "$src/overlay/editor/." . ;;
+            trails|nier) cp -R "$src/overlay/$BUILD_GAME/." . ;;
           esac
           python "$src/merge_settings.py" "$src"
           dir=dm/ios/Sources
@@ -87,3 +88,7 @@ jobs:
           if-no-files-found: ignore
           compression-level: 0
           retention-days: 3
+
+
+
+

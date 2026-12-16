@@ -17,18 +17,16 @@ game,title,version=(state[name] for name in ("key","title","version"))
 profile=repo/"dm/games"/title
 dest.mkdir()
 snapshots={
- "botw":"5fc927d5ed2d4ba0c950a69bf27578ddd5714945",
- "arceus":"80f27491457d507be5bbe5a1be8da3a9fb2ddd19",
- "octopath":"5fc927d5ed2d4ba0c950a69bf27578ddd5714945",
- "sentinels":"5fc927d5ed2d4ba0c950a69bf27578ddd5714945",
- "unicorn":"5fc927d5ed2d4ba0c950a69bf27578ddd5714945",
- "witcher":"214c9ccbe0e0f2687f1f24ee3912c38032ac4284",
+ "three-houses":"5fc927d5ed2d4ba0c950a69bf27578ddd5714945",
+ "triangle":"5fc927d5ed2d4ba0c950a69bf27578ddd5714945",
+ "trails":"0d9d84b03324",
+ "nier":"d099b6b0c31e",
 }
 shader_source=None
 captured_tables={}
 patched=dest/("patched_"+version)
 ex=dest/"extract"/version
-slots={"botw":("link","shader"),"octopath":("original","current")}
+slots={"triangle":("original","current")}
 for slot in slots.get(game,("original",)):
  with tarfile.open(temp/(slot+".tar.xz")) as tar:
   for member in tar:
@@ -39,7 +37,7 @@ for slot in slots.get(game,("original",)):
    target=None
    if "/pkg/" in path and name.endswith(".bin"):
     target=dest/"shader/pkg"/name
-   elif name in ("shader_map.tsv","shader_facts.tsv","pso_pairs.tsv","shader_map.tsv.conflicts.tsv"):
+   elif name in ("shader_map.tsv","shader_facts.tsv","pso_pairs.tsv","shader_map.tsv.conflicts.tsv","geo_pairs.tsv","mesh_pairs.tsv","bf_want.tsv"):
     value=tar.extractfile(member).read()
     if name=="shader_map.tsv" and slot!="current":
      shader_source=value
@@ -110,7 +108,7 @@ if game=="botw":
 config=profile/"game.tsv"
 rows=config.read_text().splitlines()
 updates={"pso_mtl4":"on"}
-if game in ("botw","witcher"):
+if game in ("trails","nier"):
  updates.update(fps_target="30",op_mode="handheld")
 config.write_text("\n".join(r for r in rows if r.split("\t",1)[0] not in updates)+"\n"+
                   "".join(f"{k}\t{v}\n" for k,v in updates.items()))
@@ -124,4 +122,5 @@ with tarfile.open(output,"w:xz",preset=1) as archive:
  for p in dest.iterdir():
   archive.add(p,p.name)
 print("Authenticated shader captures and game module identity verified for",game,flush=True)
+
 
