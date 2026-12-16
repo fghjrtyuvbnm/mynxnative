@@ -1,93 +1,23 @@
-name: Rebuild iPad mini 7 packages
-on:
-  workflow_dispatch:
-    inputs:
-      game:
-        type: choice
-        required: true
-        options: [persona, xenoblade]
+name: Copy encrypted build artifact
+on: workflow_dispatch
 permissions:
-  contents: read
-concurrency:
-  group: full-rebuild-asian-20261216-${{ inputs.game }}
-  cancel-in-progress: false
+  actions: read
 jobs:
-  build:
+  copy:
     if: github.event.repository.private == false
-    runs-on: xcode-27
-    timeout-minutes: 330
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      HOMEBREW_NO_AUTO_UPDATE: '1'
-      BUILD_GAME: ${{ inputs.game }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          repository: seedds/nxnative
-          ref: 9a4d682b23f683c9d6a2090cff1f5b9a14653960
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          path: build-config
-          persist-credentials: false
-          sparse-checkout: |
-            rebuild/
-            encrypted-input/${{ inputs.game }}/
-            scripts/ipa_crypto.py
-          sparse-checkout-cone-mode: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: '3.14'
-      - name: Install Apple Silicon build tools
-        run: |
-          set -euo pipefail
-          test "$(uname -m)" = arm64
-          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
-          brew install xcodegen zstd glslang
-          if ! xcrun -sdk iphoneos metal --version; then xcodebuild -downloadComponent MetalToolchain; fi
-          python -m pip install lz4 'capstone>=5,<6' fonttools cryptography requests nsz zbic
-      - name: Apply and verify external-data support
-        run: |
-          set -euo pipefail
-          src=build-config/rebuild
-          cp -R "$src/overlay/botw/." .
-          cp -R "$src/overlay/tablet/." .
-          python "$src/merge_settings.py" "$src"
-          dir=dm/ios/Sources
-          xcrun swiftc "$dir/GameDataCore.swift" "$dir/ShaderCache.swift" "$src/ShaderCacheTests.swift" -o "$RUNNER_TEMP/data-tests"
-          "$RUNNER_TEMP/data-tests"
-      - name: Restore and validate authenticated inputs
-        env:
-          BUILD_CIPHER_KEY: ${{ secrets.BUILD_CIPHER_KEY }}
-        run: |
-          set -euo pipefail
-          python build-config/rebuild/restore.py "$RUNNER_TEMP"
-          python -u build-config/rebuild/normalize.py "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$RUNNER_TEMP/meta" "$RUNNER_TEMP/normalized" "$RUNNER_TEMP/input.tar.xz"
-      - name: Build shaders, Metal 4 archives and unsigned IPA
-        run: |
-          python -u build-config/rebuild/build.py "$GITHUB_WORKSPACE" "$RUNNER_TEMP/input.tar.xz" "$RUNNER_TEMP/game" "$RUNNER_TEMP/output"
-      - name: Print last diagnostics on failure
-        if: failure()
-        run: |
-          for file in "$RUNNER_TEMP/game/logs/"*.log; do
-            if [ -f "$file" ]; then tail -25 "$file"; fi
-          done
-      - name: Encrypt all build products
-        if: always()
-        env:
-          BUILD_CIPHER_KEY: ${{ secrets.BUILD_CIPHER_KEY }}
-        run: python build-config/rebuild/seal.py "$RUNNER_TEMP"
+          name: rebuild-persona-encrypted
+          github-token: ${{ github.token }}
+          run-id: '49740391487'
+          path: transfer
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
         with:
-          name: rebuild-${{ inputs.game }}-encrypted
-          path: ${{ runner.temp }}/sealed/*.enc
-          if-no-files-found: ignore
+          name: rebuild-persona-encrypted
+          path: transfer/*.enc
+          if-no-files-found: error
           compression-level: 0
           retention-days: 3
-
-
-
-
-
-
