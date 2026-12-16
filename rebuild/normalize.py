@@ -15,10 +15,11 @@ repo, temp, meta, dest, output = map(Path, sys.argv[1:])
 state=json.loads((meta/"build-state.json").read_bytes())
 game,title,version=(state[name] for name in ("key","title","version"))
 profile=repo/"dm/games"/title
+profile.mkdir(parents=True,exist_ok=True)
 dest.mkdir()
 snapshots={
- "pentiment":"80f27491457d507be5bbe5a1be8da3a9fb2ddd19",
- "disco":"54fa3f886de7753a68f3084b7ecc4b71aaca6a5b",
+ "persona":"cde88f62068e3d879b083b1a86a7fd78610c7b7b",
+ "xenoblade":"cde88f62068e3d879b083b1a86a7fd78610c7b7b",
 }
 shader_source=None
 captured_tables={}
@@ -35,6 +36,8 @@ for slot in slots.get(game,("original",)):
    target=None
    if "/pkg/" in path and name.endswith(".bin"):
     target=dest/"shader/pkg"/name
+   elif path==f"profile/{title}/game.tsv":
+    target=profile/name
    elif name in ("shader_map.tsv","shader_facts.tsv","pso_pairs.tsv","shader_map.tsv.conflicts.tsv","geo_pairs.tsv","mesh_pairs.tsv","bf_want.tsv"):
     value=tar.extractfile(member).read()
     if name=="shader_map.tsv" and slot!="current":
@@ -104,6 +107,9 @@ if game=="botw":
  else:
   assert current_sha==recipe["postimage"],"Breath of the Wild model patch identity"
 config=profile/"game.tsv"
+assert config.is_file(),"The exact regional game profile is missing"
+profile_text=config.read_text(encoding="utf-8",errors="strict")
+assert f"title_id	{title}" in profile_text, "Wrong regional profile"
 rows=config.read_text().splitlines()
 updates={"pso_mtl4":"on"}
 if game in ("trails","nier"):
@@ -120,6 +126,7 @@ with tarfile.open(output,"w:xz",preset=1) as archive:
  for p in dest.iterdir():
   archive.add(p,p.name)
 print("Authenticated shader captures and game module identity verified for",game,flush=True)
+
 
 
 
