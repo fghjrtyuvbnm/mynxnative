@@ -7,7 +7,7 @@
 #include "dm.h"
 #include "dm_input.h"
 #include "front.h"
-#include "game_profile.h"
+#include <game_profile.h>
 #include "haptics_apple.h"
 #include "motion_apple.h"
 #include "motion_fusion.h"
@@ -22,7 +22,7 @@
 #import "DmLayout.h"
 #import "DmGameMenu.h"
 
-enum { C_NONE = 0, C_STICK, C_DPAD, C_FACE, C_BTN, C_GAME, C_ACTION };
+enum { C_NONE = 0, C_STICK, C_DPAD, C_FACE, C_BTN, C_GAME, C_ACTION , C_OUTSIDE };
 static NSString *const k_botw_layout_key = @"DmBotwPadLayout";
 static const CGFloat K_CLASSIC_MENU_X = 44, K_CLASSIC_INNER_X = 112,
     K_CLASSIC_SHOULDER_Y = 174, K_CLASSIC_MENU_Y = 244, K_CLASSIC_BOTTOM_LIFT = 46;
@@ -588,7 +588,7 @@ static CGFloat dist(CGPoint a, CGPoint b) { return hypot(a.x - b.x, a.y - b.y); 
     dm_touch_set(t, n);
 }
 - (BOOL)gameBegin:(UITouch *)t {
-    if (CGRectIsEmpty(_layout.game) || (_layout.separated && !CGRectContainsPoint(_layout.game, [t locationInView:self]))) return NO;
+    if (!dm_game_touch_begins(_layout, [t locationInView:self])) { [_owner setObject:@(C_OUTSIDE) forKey:t]; return NO; }
     for (int i = 0; i < 16; i++) if (!_game[i]) { _game[i] = t; [_owner setObject:@(C_GAME | (uint64_t)i << 8) forKey:t]; return YES; }
     return NO;
 }
@@ -659,11 +659,13 @@ static CGFloat dist(CGPoint a, CGPoint b) { return hypot(a.x - b.x, a.y - b.y); 
             }
         }
         else if (c == C_GAME) game = YES;
+        else if (c == C_OUTSIDE && dm_game_touch_enters(_layout, [t locationInView:self])) game |= [self gameBegin:t];
     }
     if (game) [self pushGame];
     [self recompute];
 }
 - (void)endTouches:(NSSet<UITouch *> *)ts tapped:(BOOL)ended {
+    if (ended) for (UITouch *t in ts) if (([_owner objectForKey:t].unsignedLongLongValue & 0xff) == C_GAME) { [self pushGame]; break; }
     BOOL game = NO;
     for (UITouch *t in ts) {
         uint64_t v = [_owner objectForKey:t].unsignedLongLongValue;
