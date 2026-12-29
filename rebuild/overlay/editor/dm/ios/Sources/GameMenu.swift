@@ -64,6 +64,8 @@ private func gameMenuItems() -> [UIMenuElement] {
         upload.subtitle = PrewarmUpload.detail
         items.append(UIMenu(options: .displayInline, children: [upload]))
     }
+    let quit = UIAction(title: "Quit Game", image: UIImage(systemName: "rectangle.portrait.and.arrow.right"), attributes: .destructive) { _ in front_ios_quit() }
+    items.append(UIMenu(options: .displayInline, children: [quit]))
     return items
 }
 
