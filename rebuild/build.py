@@ -64,7 +64,7 @@ def main(repo,archive,work,out):
   for name,value in expected.items():assert rows[name]['default']==value
   rows['DM_LANG']['options']=state['language_options']
  if 'DM_PSO_MTL4' in rows:
-  rows['DM_PSO_MTL4']['default']='1'
+  rows['DM_PSO_MTL4']['default']=state['defaults']['DM_PSO_MTL4']
  settings_path.write_text(json.dumps(settings,separators=(',',':')))
  run('xcodebuild','-project',project/'DmIOS.xcodeproj','-scheme',choose_scheme(project,state['display'],title),'-configuration','Release',
   '-destination','generic/platform=iOS','-derivedDataPath',derived,'CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY=',
@@ -78,6 +78,7 @@ def main(repo,archive,work,out):
  run(sys.executable,repo/'dm/ios/tools/pack_ipa.py',out/'game.ipa',*skip,app.rstrip('/')+'='+str(derived/'Build/Products/Release-iphoneos/DmIOS.app'),app+'pso='+str(pso))
  with zipfile.ZipFile(out/'game.ipa') as z:
   info=plistlib.loads(z.read(app+'Info.plist'))
+  assert z.read(app+'dm/game_profile.tsv').strip()
   assert z.testzip() is None and info['DTSDKName']=='iphoneos27.2' and info['DMExternalDataIdentity']==manifest['identity']
   assert any(n.startswith(app+'pso/') and n.endswith('.keys') for n in z.namelist())
   assert any(n.startswith(app+'pso/') and n.endswith('.mtl4a') for n in z.namelist())
